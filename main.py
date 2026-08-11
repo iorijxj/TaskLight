@@ -8,7 +8,7 @@ import tkinter as tk
 from tasklight import config as config_module
 from tasklight import store
 from tasklight.settings_window import SettingsWindow
-from tasklight.state import resolve, summarize
+from tasklight.state import group_rows, resolve, summarize
 from tasklight.tray import TrayIcon
 from tasklight.widget import BLINK_TICK_MS, TrafficLightWidget
 from tasklight.winproc import any_claude_alive, claim_single_instance, snapshot
@@ -47,9 +47,9 @@ class App:
         now = time.time()
         store.prune_orphans(store.DEFAULT_ROOT, now)
         slots = self._drop_if_claude_gone(store.read_slots(store.DEFAULT_ROOT, now), now)
-        light = resolve(slots)
-        self._widget.render(light)
-        self._tray.update(light, summarize(slots, light))
+        rows = group_rows(slots)
+        self._widget.render(rows)
+        self._tray.update(resolve(slots), summarize(rows))
         self._root.after(TICK_MS, self._tick)
 
     def _drop_if_claude_gone(self, slots, now: float):
