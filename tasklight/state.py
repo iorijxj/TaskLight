@@ -60,3 +60,32 @@ def summarize(slots: list[Slot], light: Light) -> str:
     if pending:
         parts.append(f"后台 {pending}")
     return " · ".join(parts)
+
+
+_URGENCY = {Light.WAITING: 0, Light.BUSY: 1, Light.BACKGROUND: 2, Light.IDLE: 3}
+
+
+@dataclass(frozen=True)
+class ProjectRow:
+    name: str
+    light: Light
+
+
+def project_name(cwd: str) -> str:
+    # 手工切分而不用 pathlib：cwd 来自 hook 原样透传，可能混用正反斜杠。
+    # 盘符根目录（"E:\\" → 切出 "E:"）没有目录名可言，一并归入未知。
+    name = cwd.replace("\\", "/").rstrip("/").rpartition("/")[2]
+    if not name or name.endswith(":"):
+        return "(未知)"
+    return name
+
+
+def group_rows(slots: list[Slot]) -> list[ProjectRow]:
+    """按 cwd 分组，组内取最紧急状态；无会话时给一行绿灯占位，保证窗口始终存在。"""
+    if not slots:
+        return [ProjectRow(name="", light=Light.IDLE)]
+    groups: dict[str, list[Slot]] = {}
+    for s in slots:
+        groups.setdefault(project_name(s.cwd), []).append(s)
+    rows = [ProjectRow(name=name, light=resolve(group)) for name, group in groups.items()]
+    return sorted(rows, key=lambda r: (_URGENCY[r.light], r.name))

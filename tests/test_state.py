@@ -6,14 +6,17 @@ from tasklight.state import (
     SESSION_WAITING,
     resolve,
     summarize,
+    ProjectRow,
+    group_rows,
+    project_name,
 )
 
 
-def slot(state=SESSION_IDLE, agents=0, tasks=0, bg=0):
+def slot(state=SESSION_IDLE, agents=0, tasks=0, bg=0, cwd="E:\\proj"):
     return Slot(
         session_id="s1",
         state=state,
-        cwd="E:\\proj",
+        cwd=cwd,
         bg_count=bg,
         updated_at=0.0,
         pending_agents=agents,
@@ -74,3 +77,57 @@ def test_摘要把后台命令计入总数():
 
 def test_待机摘要不带多余计数():
     assert summarize([slot(SESSION_IDLE)], Light.IDLE) == "待机"
+
+
+def test_project_name_取目录名():
+    assert project_name("E:\\Github\\TaskLight") == "TaskLight"
+
+
+def test_project_name_兼容正斜杠():
+    assert project_name("/home/me/webapp") == "webapp"
+
+
+def test_project_name_空值归入未知():
+    assert project_name("") == "(未知)"
+    assert project_name("E:\\") == "(未知)"
+
+
+def test_同目录多会话聚合成一行():
+    rows = group_rows([slot(SESSION_BUSY, cwd="E:\\a"), slot(SESSION_IDLE, cwd="E:\\a")])
+    assert rows == [ProjectRow(name="a", light=Light.BUSY)]
+
+
+def test_不同目录各自一行():
+    rows = group_rows([slot(SESSION_IDLE, cwd="E:\\a"), slot(SESSION_IDLE, cwd="E:\\b")])
+    assert [r.name for r in rows] == ["a", "b"]
+
+
+def test_行按紧急度排序_等待确认最上():
+    rows = group_rows(
+        [
+            slot(SESSION_IDLE, cwd="E:\\idle"),
+            slot(SESSION_WAITING, cwd="E:\\wait"),
+            slot(SESSION_IDLE, bg=1, cwd="E:\\back"),
+            slot(SESSION_BUSY, cwd="E:\\busy"),
+        ]
+    )
+    assert [r.name for r in rows] == ["wait", "busy", "back", "idle"]
+
+
+def test_同紧急度按名字排序():
+    rows = group_rows([slot(SESSION_BUSY, cwd="E:\\bbb"), slot(SESSION_BUSY, cwd="E:\\aaa")])
+    assert [r.name for r in rows] == ["aaa", "bbb"]
+
+
+def test_组内聚合含后台计数():
+    rows = group_rows([slot(SESSION_IDLE, agents=1, cwd="E:\\a")])
+    assert rows[0].light is Light.BACKGROUND
+
+
+def test_空cwd会话归入未知行():
+    rows = group_rows([slot(SESSION_BUSY, cwd="")])
+    assert rows == [ProjectRow(name="(未知)", light=Light.BUSY)]
+
+
+def test_无会话时输出绿灯占位行():
+    assert group_rows([]) == [ProjectRow(name="", light=Light.IDLE)]
