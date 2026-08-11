@@ -64,19 +64,18 @@ def test_后台总数合并三个来源():
     assert slot(agents=2, tasks=1, bg=3).background_total == 6
 
 
-def test_摘要含会话数与后台数():
-    slots = [slot(SESSION_BUSY), slot(SESSION_IDLE, agents=2)]
-    text = summarize(slots, Light.BUSY)
-    assert "忙碌" in text and "1 会话" in text and "后台 2" in text
+def test_摘要带最紧急状态与项目名():
+    rows = [ProjectRow("webapp", Light.WAITING), ProjectRow("docs", Light.IDLE)]
+    assert summarize(rows) == "等待确认 · webapp、docs"
 
 
-def test_摘要把后台命令计入总数():
-    text = summarize([slot(SESSION_IDLE, bg=2, agents=1)], Light.BACKGROUND)
-    assert "后台 3" in text
+def test_摘要最多列三个项目名():
+    rows = [ProjectRow(n, Light.BUSY) for n in ("a", "b", "c", "d", "e")]
+    assert summarize(rows) == "忙碌 · a、b、c 等5个项目"
 
 
-def test_待机摘要不带多余计数():
-    assert summarize([slot(SESSION_IDLE)], Light.IDLE) == "待机"
+def test_占位行摘要为待机():
+    assert summarize([ProjectRow("", Light.IDLE)]) == "待机"
 
 
 def test_project_name_取目录名():

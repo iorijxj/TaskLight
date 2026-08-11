@@ -51,15 +51,18 @@ def resolve(slots: list[Slot]) -> Light:
     return Light.IDLE
 
 
-def summarize(slots: list[Slot], light: Light) -> str:
-    parts = [LIGHT_LABELS[light]]
-    active = sum(1 for s in slots if s.state in (SESSION_BUSY, SESSION_WAITING))
-    pending = sum(s.background_total for s in slots)
-    if active:
-        parts.append(f"{active} 会话")
-    if pending:
-        parts.append(f"后台 {pending}")
-    return " · ".join(parts)
+MAX_TOOLTIP_NAMES = 3
+
+
+def summarize(rows: list[ProjectRow]) -> str:
+    """托盘 tooltip：最紧急状态 + 项目名列表。rows 已按紧急度排好序。"""
+    names = [r.name for r in rows if r.name]
+    if not names:
+        return LIGHT_LABELS[Light.IDLE]
+    text = f"{LIGHT_LABELS[rows[0].light]} · {'、'.join(names[:MAX_TOOLTIP_NAMES])}"
+    if len(names) > MAX_TOOLTIP_NAMES:
+        text += f" 等{len(names)}个项目"
+    return text
 
 
 _URGENCY = {Light.WAITING: 0, Light.BUSY: 1, Light.BACKGROUND: 2, Light.IDLE: 3}
