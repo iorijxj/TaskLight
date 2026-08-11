@@ -1,15 +1,25 @@
-"""手动验证：每 2 秒切换一种灯态。关闭请用 Ctrl+C 或结束进程。"""
+"""手动验证：每 2 秒切换一组多行灯态演示。关闭请用 Ctrl+C 或结束进程。"""
 import sys
 import tkinter as tk
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tasklight.state import Light
+from tasklight.state import Light, ProjectRow
 from tasklight.config import Config
 from tasklight.widget import BLINK_TICK_MS, TrafficLightWidget
 
-SEQUENCE = [Light.IDLE, Light.BACKGROUND, Light.BUSY, Light.WAITING]
+SEQUENCE = [
+    [ProjectRow(name="idle-proj", light=Light.IDLE)],
+    [ProjectRow(name="bg-proj", light=Light.BACKGROUND)],
+    [ProjectRow(name="busy-proj", light=Light.BUSY)],
+    [ProjectRow(name="waiting-proj", light=Light.WAITING)],
+    [
+        ProjectRow(name="waiting-proj", light=Light.WAITING),
+        ProjectRow(name="busy-proj", light=Light.BUSY),
+        ProjectRow(name="idle-proj", light=Light.IDLE),
+    ],
+]
 
 
 def main():
