@@ -52,7 +52,7 @@ class TrayIcon:
         self._icon.stop()
 
     def update(self, light: Light, tooltip: str) -> None:
-        """图标与 tooltip 分开判断：tooltip 里带会话数，变得比灯色勤得多，
+        """图标与 tooltip 分开判断：tooltip 里带项目名列表，变得比灯色勤得多，
         没必要为它重建图标。先赋值后记状态，赋值失败时下一轮会自动重试。"""
         if not self._icon.visible:
             # run_detached() 要 0.05~0.5s 才就绪，这期间 pystray 的 icon setter

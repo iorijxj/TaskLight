@@ -110,6 +110,13 @@ def test_tick仅在相位翻转时重绘(widget, monkeypatch):
     assert len(calls) == 1
 
 
+def test_混合灯态下各行相位独立(widget, monkeypatch):
+    monkeypatch.setattr("tasklight.widget.time.monotonic", lambda: 0.0)
+    widget.render(rows(Light.WAITING, Light.IDLE))
+    widget.tick_blink(now=widget._config.blink_fast_ms / 1000 * 1.5)
+    assert widget._lit_flags == (False, True)
+
+
 def test_窗口高度随行数变化(widget):
     widget.render(rows(Light.BUSY))
     h1 = widget._height()

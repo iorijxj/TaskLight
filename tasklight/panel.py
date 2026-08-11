@@ -28,7 +28,7 @@ TEXT_FILL = (255, 255, 255, 255)
 SHADOW_FILL = (0, 0, 0, 200)
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=64)
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     for name in FONT_CANDIDATES:
         try:
@@ -36,6 +36,11 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         except OSError:
             continue
     return ImageFont.load_default()
+
+
+@lru_cache(maxsize=64)
+def _scaled(name: str, width: int, height: int) -> Image.Image:
+    return assets.build_frames()[name].resize((width, height))
 
 
 def _light_size(width: int) -> tuple[int, int]:
@@ -54,24 +59,35 @@ def panel_height(count: int, width: int) -> int:
 def _truncate(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> str:
     if draw.textlength(text, font=font) <= max_width:
         return text
-    while text and draw.textlength(text + ELLIPSIS, font=font) > max_width:
-        text = text[:-1]
-    return text + ELLIPSIS if text else ""
+    # 二分查找可保留的最大字符数，避免逐字符 textlength 造成的 O(len) 次测量
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if draw.textlength(text[:mid] + ELLIPSIS, font=font) <= max_width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + ELLIPSIS if lo else ""
 
 
 def render_panel(rows: list[ProjectRow], lit: tuple[bool, ...], width: int) -> Image.Image:
-    frames = assets.build_frames()
     light_w, light_h = _light_size(width)
     row_h = row_height(width)
     font = _load_font(max(MIN_FONT_SIZE, round(width * FONT_SIZE_RATIO)))
-    image = Image.new("RGBA", (width, panel_height(len(rows), width)), (0, 0, 0, 0))
+    # 底色 alpha 用 1 而非 0：WS_EX_LAYERED 命中测试按 alpha=0 直接穿透鼠标，
+    # 全透明会让灯图右侧空白区域、缩放边缘条完全点不到；alpha=1 视觉上不可察觉。
+    image = Image.new("RGBA", (width, panel_height(len(rows), width)), (0, 0, 0, 1))
     draw = ImageDraw.Draw(image)
     text_x = light_w + round(width * TEXT_GAP_RATIO)
     for index, row in enumerate(rows):
         top = index * row_h
         name = LIGHT_TO_FRAME[row.light] if lit[index] else assets.FRAME_DARK
-        frame = frames[name].resize((light_w, light_h))
-        image.paste(frame, (0, top), frame)
+        frame = _scaled(name, light_w, light_h)
+        # 用 alpha_composite 而非 paste(frame, box, frame)：后者把 frame 的
+        # alpha 同时当 mask 用，等效 dest = src²/255，抗锯齿边缘会变硬变暗；
+        # alpha_composite 是标准 RGBA-over-RGBA 合成，且能保留 frame 透明处
+        # 底图的 alpha=1（灯图圆角外的透明角落不能被踩回全透明）。
+        image.alpha_composite(frame, (0, top))
         if not row.name:
             continue
         text = _truncate(draw, row.name, font, width - text_x)

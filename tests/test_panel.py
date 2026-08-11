@@ -46,3 +46,21 @@ def test_占位行无名字渲染成功():
 
 def test_最小宽度渲染成功():
     panel.render_panel(rows_of(Light.IDLE), (True,), 180)
+
+
+def test_面板底图非全透明以保证可点击():
+    img = panel.render_panel([ProjectRow("a", Light.IDLE)], (True,), 340)
+    assert min(img.split()[3].getdata()) > 0
+
+
+def test_超长名字截断结果以省略号结尾且不超宽():
+    from PIL import ImageDraw
+
+    image = Image.new("RGBA", (1, 1))
+    draw = ImageDraw.Draw(image)
+    font = panel._load_font(20)
+    text = "项目" * 100
+    max_width = 100
+    result = panel._truncate(draw, text, font, max_width)
+    assert result.endswith(panel.ELLIPSIS)
+    assert draw.textlength(result, font=font) <= max_width

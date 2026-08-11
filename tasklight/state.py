@@ -87,8 +87,14 @@ def group_rows(slots: list[Slot]) -> list[ProjectRow]:
     """按 cwd 分组，组内取最紧急状态；无会话时给一行绿灯占位，保证窗口始终存在。"""
     if not slots:
         return [ProjectRow(name="", light=Light.IDLE)]
+    # 分组键用归一化 cwd（大小写不敏感、统一斜杠），basename 只作显示名：
+    # 否则不同路径同名会被误并（E:\work\web 与 D:\other\web），
+    # Windows 下同一路径大小写/斜杠不同又会被误裂成两行。
     groups: dict[str, list[Slot]] = {}
+    labels: dict[str, str] = {}
     for s in slots:
-        groups.setdefault(project_name(s.cwd), []).append(s)
-    rows = [ProjectRow(name=name, light=resolve(group)) for name, group in groups.items()]
+        key = s.cwd.replace("\\", "/").rstrip("/").lower()
+        groups.setdefault(key, []).append(s)
+        labels[key] = project_name(s.cwd)
+    rows = [ProjectRow(name=labels[key], light=resolve(group)) for key, group in groups.items()]
     return sorted(rows, key=lambda r: (_URGENCY[r.light], r.name))

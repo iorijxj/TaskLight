@@ -130,3 +130,22 @@ def test_空cwd会话归入未知行():
 
 def test_无会话时输出绿灯占位行():
     assert group_rows([]) == [ProjectRow(name="", light=Light.IDLE)]
+
+
+def test_同名不同路径不合并():
+    rows = group_rows(
+        [slot(SESSION_IDLE, cwd="E:\\work\\web"), slot(SESSION_IDLE, cwd="D:\\other\\web")]
+    )
+    assert len(rows) == 2
+    assert [r.name for r in rows] == ["web", "web"]
+
+
+def test_同路径大小写与斜杠差异合并():
+    rows = group_rows(
+        [
+            slot(SESSION_IDLE, cwd="E:\\Github\\TaskLight"),
+            slot(SESSION_BUSY, cwd="e:/github/tasklight/"),
+        ]
+    )
+    assert len(rows) == 1
+    assert rows[0].light is Light.BUSY
