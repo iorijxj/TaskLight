@@ -7,9 +7,9 @@ from __future__ import annotations
 import time
 import tkinter as tk
 
-from . import assets, layered, store
+from . import assets, layered, panel, store
 from .config import Config
-from .state import Light
+from .state import Light, ProjectRow
 
 DEFAULT_WIDTH = 340
 MIN_WIDTH = 180
@@ -19,12 +19,6 @@ EDGE = 8
 BLINK_TICK_MS = 50
 MARGIN_RIGHT = 24
 
-LIGHT_TO_FRAME = {
-    Light.WAITING: assets.FRAME_RED_ORANGE,
-    Light.BUSY: assets.FRAME_RED,
-    Light.BACKGROUND: assets.FRAME_ORANGE,
-    Light.IDLE: assets.FRAME_GREEN,
-}
 EDGE_CURSORS = {
     "e": "sb_h_double_arrow",
     "w": "sb_h_double_arrow",
@@ -37,15 +31,26 @@ EDGE_CURSORS = {
 }
 
 
+def lit_phase(light: Light, config: Config, now: float) -> bool:
+    """相位由绝对时钟推导而非维护翻转状态：N 行各有各的节奏，逐行记状态
+    要处理行增删的迁移；由时钟推导天然无状态，同节奏的行还能闪得同步。"""
+    if light is Light.WAITING:
+        interval = config.blink_fast_ms / 1000
+    elif light is Light.BUSY and config.blink_busy:
+        interval = config.blink_normal_ms / 1000
+    elif light is Light.BACKGROUND and config.blink_background:
+        interval = config.blink_normal_ms / 1000
+    else:
+        return True
+    return int(now / interval) % 2 == 0
+
+
 class TrafficLightWidget:
     def __init__(self, root: tk.Tk | tk.Toplevel, config: Config):
         self._root = root
         self._config = config
-        self._frames = assets.build_frames()
-        self._ratio = assets.aspect_ratio()
-        self._light = Light.IDLE
-        self._lit = True
-        self._last_flip = 0.0
+        self._rows: list[ProjectRow] = [ProjectRow(name="", light=Light.IDLE)]
+        self._lit_flags: tuple[bool, ...] = (True,)
         self._width = DEFAULT_WIDTH
         self._drag: dict | None = None
         self._hwnd = 0
@@ -64,7 +69,7 @@ class TrafficLightWidget:
         self._paint()
 
     def _height(self) -> int:
-        return round(self._width / self._ratio)
+        return panel.panel_height(len(self._rows), self._width)
 
     def _place_initial(self) -> None:
         screen = (self._root.winfo_screenwidth(), self._root.winfo_screenheight())
@@ -142,11 +147,11 @@ class TrafficLightWidget:
             return dx
         if "w" in edge:
             return -dx
-        return round((dy if "s" in edge else -dy) * self._ratio)
+        return round((dy if "s" in edge else -dy) * self._width / self._height())
 
     def _anchored_position(self, edge: str, width: int) -> tuple[int, int]:
         """缩放时固定对角，避免窗口一边缩一边跑。"""
-        height = round(width / self._ratio)
+        height = panel.panel_height(len(self._rows), width)
         x, y = self._drag["win_x"], self._drag["win_y"]
         if "w" in edge:
             x = self._drag["win_x"] + self._drag["width"] - width
@@ -161,55 +166,31 @@ class TrafficLightWidget:
 
     # ---------- 渲染 ----------
 
-    def render(self, light: Light) -> None:
-        """灯色没变就什么都不做 —— 闪烁由 tick_blink 驱动，避免每轮白重绘。"""
-        if light is self._light:
+    def render(self, rows: list[ProjectRow]) -> None:
+        """行内容没变就什么都不做 —— 闪烁由 tick_blink 驱动，避免每轮白重绘。"""
+        if rows == self._rows:
             return
-        self._light = light
-        self._lit = True
-        self._last_flip = time.monotonic()
-        self._paint()
+        self._rows = rows
+        self._apply_geometry(self._root.winfo_x(), self._root.winfo_y())
+        self.tick_blink(force=True)
 
     def set_config(self, config: Config) -> None:
         self._config = config
-        self._lit = True
-        self._last_flip = time.monotonic()
-        self._paint()
+        self.tick_blink(force=True)
 
-    def blink_interval(self) -> float | None:
-        """当前灯态的闪烁间隔（秒）；None 表示常亮。
-
-        等待确认永远闪，且用更快的节奏 —— 它是唯一「不回去就一直卡着」的状态，
-        不该被用户关掉。
-        """
-        if self._light is Light.WAITING:
-            return self._config.blink_fast_ms / 1000
-        if self._light is Light.BUSY and self._config.blink_busy:
-            return self._config.blink_normal_ms / 1000
-        if self._light is Light.BACKGROUND and self._config.blink_background:
-            return self._config.blink_normal_ms / 1000
-        return None
-
-    def tick_blink(self, now: float | None = None) -> None:
+    def tick_blink(self, now: float | None = None, force: bool = False) -> None:
         now = time.monotonic() if now is None else now
-        interval = self.blink_interval()
-        if interval is None:
-            if not self._lit:
-                self._lit = True
-                self._paint()
+        flags = tuple(lit_phase(r.light, self._config, now) for r in self._rows)
+        if not force and flags == self._lit_flags:
             return
-        if now - self._last_flip < interval:
-            return
-        self._last_flip = now
-        self._lit = not self._lit
+        self._lit_flags = flags
         self._paint()
 
     def _paint(self) -> None:
         if not self._hwnd:
             return
-        name = LIGHT_TO_FRAME[self._light] if self._lit else assets.FRAME_DARK
-        frame = self._frames[name].resize((self._width, self._height()))
-        layered.paint(self._hwnd, frame)
+        image = panel.render_panel(self._rows, self._lit_flags, self._width)
+        layered.paint(self._hwnd, image)
 
     def show(self) -> None:
         self._root.deiconify()
