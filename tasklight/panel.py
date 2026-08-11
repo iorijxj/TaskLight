@@ -6,6 +6,7 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 
 from . import assets
+from .config import Config
 from .state import Light, ProjectRow
 
 LIGHT_TO_FRAME = {
@@ -24,8 +25,10 @@ TEXT_GAP_RATIO = 0.03
 ELLIPSIS = "…"
 # 微软雅黑优先：目录名可能是中文，Segoe UI 没有汉字字形
 FONT_CANDIDATES = ("msyh.ttc", "segoeui.ttf")
-TEXT_FILL = (255, 255, 255, 255)
-SHADOW_FILL = (0, 0, 0, 200)
+STROKE_WIDTH_RATIO = 0.08  # 描边宽度随字号缩放
+BACKPLATE_FILL = (20, 20, 22, 190)
+BACKPLATE_PAD_RATIO = 0.35  # 底板内边距随字号缩放
+BACKPLATE_RADIUS_RATIO = 0.4
 
 
 @lru_cache(maxsize=64)
@@ -70,10 +73,18 @@ def _truncate(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> str
     return text[:lo] + ELLIPSIS if lo else ""
 
 
-def render_panel(rows: list[ProjectRow], lit: tuple[bool, ...], width: int) -> Image.Image:
+def render_panel(
+    rows: list[ProjectRow],
+    lit: tuple[bool, ...],
+    width: int,
+    config: Config | None = None,
+) -> Image.Image:
+    config = config or Config()
     light_w, light_h = _light_size(width)
     row_h = row_height(width)
-    font = _load_font(max(MIN_FONT_SIZE, round(width * FONT_SIZE_RATIO)))
+    font_size = max(MIN_FONT_SIZE, round(width * FONT_SIZE_RATIO))
+    font = _load_font(font_size)
+    stroke_w = max(1, round(font_size * STROKE_WIDTH_RATIO))
     # 底色 alpha 用 1 而非 0：WS_EX_LAYERED 命中测试按 alpha=0 直接穿透鼠标，
     # 全透明会让灯图右侧空白区域、缩放边缘条完全点不到；alpha=1 视觉上不可察觉。
     image = Image.new("RGBA", (width, panel_height(len(rows), width)), (0, 0, 0, 1))
@@ -90,9 +101,36 @@ def render_panel(rows: list[ProjectRow], lit: tuple[bool, ...], width: int) -> I
         image.alpha_composite(frame, (0, top))
         if not row.name:
             continue
-        text = _truncate(draw, row.name, font, width - text_x)
+        text = _truncate(draw, row.name, font, width - text_x - stroke_w)
         text_y = top + light_h // 2
-        # 深色描边阴影：项目名直接悬浮在任意壁纸上，必须自带对比度
-        draw.text((text_x + 1, text_y + 1), text, font=font, fill=SHADOW_FILL, anchor="lm")
-        draw.text((text_x, text_y), text, font=font, fill=TEXT_FILL, anchor="lm")
+        if config.text_backplate:
+            _draw_backplate(draw, text, font, font_size, text_x, text_y)
+        # 反色描边而非投影：项目名直接悬浮在任意壁纸上，必须自带对比度，
+        # 1px 投影在与文字同色的背景上（如白墙纸配白字）不够
+        draw.text(
+            (text_x, text_y),
+            text,
+            font=font,
+            fill=config.text_color,
+            anchor="lm",
+            stroke_width=stroke_w,
+            stroke_fill=config.text_stroke_color,
+        )
     return image
+
+
+def _draw_backplate(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font,
+    font_size: int,
+    text_x: int,
+    text_y: int,
+) -> None:
+    pad = round(font_size * BACKPLATE_PAD_RATIO)
+    left, top_, right, bottom = draw.textbbox((text_x, text_y), text, font=font, anchor="lm")
+    draw.rounded_rectangle(
+        (left - pad, top_ - pad, right + pad, bottom + pad),
+        radius=round(font_size * BACKPLATE_RADIUS_RATIO),
+        fill=BACKPLATE_FILL,
+    )

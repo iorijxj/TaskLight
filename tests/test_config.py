@@ -48,3 +48,30 @@ def test_传入非字典时退回默认():
 def test_不残留临时文件(tmp_path):
     cfg.save(tmp_path, cfg.Config())
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_文字样式默认值():
+    c = cfg.Config()
+    assert c.text_color == "#ffffff"
+    assert c.text_stroke_color == "#000000"
+    assert c.text_backplate is False
+
+
+def test_文字颜色大写被归一化为小写():
+    assert cfg.from_dict({"text_color": "#FFAA00"}).text_color == "#ffaa00"
+
+
+def test_文字颜色非法时退回默认():
+    """配置文件用户可手改，坏值不能让 PIL 渲染崩掉。"""
+    for bad in ("红色", "#fff", "#12345g", 123, None):
+        assert cfg.from_dict({"text_color": bad}).text_color == cfg.Config().text_color
+
+
+def test_描边颜色非法时退回默认():
+    assert cfg.from_dict({"text_stroke_color": "white"}).text_stroke_color == "#000000"
+
+
+def test_文字样式往返读写(tmp_path):
+    c = cfg.Config(text_color="#222222", text_stroke_color="#eeeeee", text_backplate=True)
+    cfg.save(tmp_path, c)
+    assert cfg.load(tmp_path) == c

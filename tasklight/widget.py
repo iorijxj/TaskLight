@@ -189,7 +189,7 @@ class TrafficLightWidget:
     def _paint(self) -> None:
         if not self._hwnd:
             return
-        image = panel.render_panel(self._rows, self._lit_flags, self._width)
+        image = panel.render_panel(self._rows, self._lit_flags, self._width, self._config)
         layered.paint(self._hwnd, image)
 
     def show(self) -> None:

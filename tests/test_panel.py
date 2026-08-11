@@ -64,3 +64,39 @@ def test_超长名字截断结果以省略号结尾且不超宽():
     result = panel._truncate(draw, text, font, max_width)
     assert result.endswith(panel.ELLIPSIS)
     assert draw.textlength(result, font=font) <= max_width
+
+
+def test_文字颜色跟随配置():
+    from tasklight.config import Config
+
+    red = panel.render_panel(rows_of(Light.IDLE), (True,), 340, Config(text_color="#ff0000"))
+    default = panel.render_panel(rows_of(Light.IDLE), (True,), 340)
+    assert red.tobytes() != default.tobytes()
+
+
+def test_底板开启后文字区域不透明():
+    from tasklight.config import Config
+
+    img = panel.render_panel(
+        rows_of(Light.IDLE), (True,), 340, Config(text_backplate=True)
+    )
+    plain = panel.render_panel(rows_of(Light.IDLE), (True,), 340)
+    # 底板画在灯图右侧文字区，该区域 alpha 应显著高于无底板时
+    text_zone = (200, 10, 330, 60)
+    assert _mean_alpha(img, text_zone) > _mean_alpha(plain, text_zone)
+
+
+def _mean_alpha(img, box):
+    data = list(img.crop(box).split()[3].getdata())
+    return sum(data) / len(data)
+
+
+def test_传入配置的各种组合不抛异常():
+    from tasklight.config import Config
+
+    for c in (
+        Config(text_color="#000000", text_stroke_color="#ffffff"),
+        Config(text_backplate=True, text_color="#ffaa00"),
+        None,
+    ):
+        panel.render_panel(rows_of(*ALL_LIGHTS), (True,) * 4, 180, c)

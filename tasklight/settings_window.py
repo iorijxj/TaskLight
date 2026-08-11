@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
-from tkinter import ttk
+from tkinter import colorchooser, ttk
 
 from .config import MAX_INTERVAL_MS, MIN_INTERVAL_MS, Config
 
@@ -38,6 +38,7 @@ class SettingsWindow:
 
         frame = ttk.Frame(window, padding=PAD)
         frame.grid(sticky="nsew")
+        self._swatches: list[tuple[tk.StringVar, tk.Button]] = []
 
         self._busy = tk.BooleanVar(value=config.blink_busy)
         self._background = tk.BooleanVar(value=config.blink_background)
@@ -62,11 +63,25 @@ class SettingsWindow:
         )
         self._add_slider(frame, 5, "常规", self._normal)
         self._add_slider(frame, 6, "等待确认", self._fast)
-        for var in (self._busy, self._background):
+
+        self._text_color = tk.StringVar(value=config.text_color)
+        self._stroke_color = tk.StringVar(value=config.text_stroke_color)
+        self._backplate = tk.BooleanVar(value=config.text_backplate)
+
+        ttk.Label(frame, text="项目名文字", font=("Microsoft YaHei UI", 9, "bold")).grid(
+            row=7, column=0, columnspan=2, sticky="w", pady=(PAD, 0)
+        )
+        self._add_color_picker(frame, 8, "文字颜色", self._text_color)
+        self._add_color_picker(frame, 9, "描边颜色", self._stroke_color)
+        ttk.Checkbutton(frame, text="文字加半透明底板", variable=self._backplate).grid(
+            row=10, column=0, columnspan=2, sticky="w", pady=2
+        )
+
+        for var in (self._busy, self._background, self._backplate):
             var.trace_add("write", lambda *_: self._apply())
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=7, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
+        buttons.grid(row=11, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
         ttk.Button(buttons, text="恢复默认", command=self._reset).grid(row=0, column=0, padx=4)
         ttk.Button(buttons, text="关闭", command=self._close).grid(row=0, column=1)
 
@@ -96,12 +111,32 @@ class SettingsWindow:
         scale.grid(row=0, column=0)
         value_label.grid(row=0, column=1, padx=(6, 0))
 
+    def _add_color_picker(self, frame: ttk.Frame, row: int, label: str, var: tk.StringVar) -> None:
+        ttk.Label(frame, text=f"{label}：").grid(row=row, column=0, sticky="w")
+        # 用 tk.Button 而非 ttk：ttk 按钮吃主题色，没法把按钮本身染成当前颜色当色块用
+        swatch = tk.Button(frame, width=10, background=var.get(), relief="groove")
+
+        def pick() -> None:
+            chosen = colorchooser.askcolor(color=var.get(), parent=self._window)[1]
+            if not chosen:
+                return
+            var.set(chosen.lower())
+            swatch.configure(background=chosen)
+            self._apply()
+
+        swatch.configure(command=pick)
+        swatch.grid(row=row, column=1, sticky="w", pady=2)
+        self._swatches.append((var, swatch))
+
     def _current(self) -> Config:
         return Config(
             blink_normal_ms=int(self._normal.get()),
             blink_fast_ms=int(self._fast.get()),
             blink_busy=bool(self._busy.get()),
             blink_background=bool(self._background.get()),
+            text_color=self._text_color.get(),
+            text_stroke_color=self._stroke_color.get(),
+            text_backplate=bool(self._backplate.get()),
         )
 
     def _apply(self) -> None:
@@ -114,6 +149,11 @@ class SettingsWindow:
         self._fast.set(defaults.blink_fast_ms)
         self._busy.set(defaults.blink_busy)
         self._background.set(defaults.blink_background)
+        self._text_color.set(defaults.text_color)
+        self._stroke_color.set(defaults.text_stroke_color)
+        self._backplate.set(defaults.text_backplate)
+        for var, swatch in self._swatches:
+            swatch.configure(background=var.get())
         self._apply()
 
     def _close(self) -> None:

@@ -1,14 +1,17 @@
-"""闪烁行为配置。存 ~/.claude/tasklight/config.json，读不到就用默认值。"""
+"""闪烁与文字样式配置。存 ~/.claude/tasklight/config.json，读不到就用默认值。"""
 from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 CONFIG_FILE = "config.json"
 MIN_INTERVAL_MS = 100
 MAX_INTERVAL_MS = 3000
+
+_HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 
 
 @dataclass(frozen=True)
@@ -17,6 +20,9 @@ class Config:
     blink_fast_ms: int = 250
     blink_busy: bool = True
     blink_background: bool = True
+    text_color: str = "#ffffff"
+    text_stroke_color: str = "#000000"
+    text_backplate: bool = False
 
 
 def _clamp_interval(value: int, fallback: int) -> int:
@@ -25,6 +31,14 @@ def _clamp_interval(value: int, fallback: int) -> int:
     except (TypeError, ValueError):
         return fallback
     return max(MIN_INTERVAL_MS, min(MAX_INTERVAL_MS, number))
+
+
+def _valid_color(value, fallback: str) -> str:
+    """只收 #rrggbb：这个值会直接喂给 PIL 和 tk 色盘，宽容格式两头都要适配，不值。"""
+    if not isinstance(value, str):
+        return fallback
+    normalized = value.strip().lower()
+    return normalized if _HEX_COLOR.match(normalized) else fallback
 
 
 def from_dict(data: dict) -> Config:
@@ -39,6 +53,11 @@ def from_dict(data: dict) -> Config:
         blink_fast_ms=_clamp_interval(data.get("blink_fast_ms"), defaults.blink_fast_ms),
         blink_busy=bool(data.get("blink_busy", defaults.blink_busy)),
         blink_background=bool(data.get("blink_background", defaults.blink_background)),
+        text_color=_valid_color(data.get("text_color"), defaults.text_color),
+        text_stroke_color=_valid_color(
+            data.get("text_stroke_color"), defaults.text_stroke_color
+        ),
+        text_backplate=bool(data.get("text_backplate", defaults.text_backplate)),
     )
 
 
