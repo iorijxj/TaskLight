@@ -10,6 +10,8 @@ from .state import Light
 
 ICON_SIZE = 64
 DOT_INSET = 6
+# 托盘实际显示只有 16px，环得画粗才看得出来
+WAITING_RING = 10
 ICON_COLORS = {
     Light.WAITING: "#ff2a2a",
     Light.BUSY: "#ff2a2a",
@@ -19,12 +21,25 @@ ICON_COLORS = {
 
 
 def _make_icon(light: Light) -> Image.Image:
+    """等待确认画成橙环包红心，其余是单色圆。
+
+    托盘菜单第一项就是「隐藏悬浮窗」，藏起来之后托盘是唯一的信息源 ——
+    「等你授权」和「在忙」要是同一个红点，最该催你的状态就没了标识。
+    环用橙色，与悬浮窗红+橙同亮的语义对上。
+    """
     image = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.ellipse(
-        (DOT_INSET, DOT_INSET, ICON_SIZE - DOT_INSET, ICON_SIZE - DOT_INSET),
-        fill=ICON_COLORS[light],
-    )
+    box = (DOT_INSET, DOT_INSET, ICON_SIZE - DOT_INSET, ICON_SIZE - DOT_INSET)
+    if light is Light.WAITING:
+        draw.ellipse(box, fill=ICON_COLORS[Light.BACKGROUND])
+        left, top, right, bottom = box
+        box = (
+            left + WAITING_RING,
+            top + WAITING_RING,
+            right - WAITING_RING,
+            bottom - WAITING_RING,
+        )
+    draw.ellipse(box, fill=ICON_COLORS[light])
     return image
 
 

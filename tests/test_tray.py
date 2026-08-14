@@ -53,3 +53,39 @@ def test_灯色变化时重建图标():
     tray.update(Light.IDLE, "待机")
     assert tray._icon.icon is not first
     assert tray._light is Light.IDLE
+
+
+def pixel(image, x, y):
+    return image.convert("RGBA").getpixel((x, y))
+
+
+def test_等待确认与忙碌的图标不同色():
+    """悬浮窗用红+橙区分「要你授权」和「在忙」，托盘也得分得开 ——
+    藏起悬浮窗只看托盘时，最需要你操作的那个状态不能没有标识。"""
+    from tasklight.tray import _make_icon
+
+    assert _make_icon(Light.WAITING).tobytes() != _make_icon(Light.BUSY).tobytes()
+
+
+def test_等待确认是橙环包红心():
+    from tasklight.tray import DOT_INSET, ICON_COLORS, ICON_SIZE, _make_icon
+
+    icon = _make_icon(Light.WAITING)
+    center = ICON_SIZE // 2
+    edge = DOT_INSET + 2  # 圆环上，尚未进入红心
+    assert pixel(icon, center, center)[:3] == _rgb(ICON_COLORS[Light.BUSY])
+    assert pixel(icon, center, edge)[:3] == _rgb(ICON_COLORS[Light.BACKGROUND])
+
+
+def test_其余灯色仍是单色圆():
+    from tasklight.tray import DOT_INSET, ICON_COLORS, ICON_SIZE, _make_icon
+
+    for light in (Light.BUSY, Light.BACKGROUND, Light.IDLE):
+        icon = _make_icon(light)
+        expected = _rgb(ICON_COLORS[light])
+        assert pixel(icon, ICON_SIZE // 2, ICON_SIZE // 2)[:3] == expected
+        assert pixel(icon, ICON_SIZE // 2, DOT_INSET + 2)[:3] == expected
+
+
+def _rgb(hex_color):
+    return tuple(int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
