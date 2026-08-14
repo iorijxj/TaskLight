@@ -256,6 +256,15 @@ setx TASKLIGHT_DEBUG 1
 Remove-Item -Recurse -ErrorAction SilentlyContinue $env:USERPROFILE\.claude\tasklight\sessions
 ```
 
+### 已经批准了权限，红+橙还在闪
+
+已修复。Claude Code 在你批准之后不再发任何状态事件（下一个只有本轮结束的 `Stop`），
+所以槽位曾经会一直停在「等待确认」。现在 TaskLight 会读该会话的 transcript
+（`~\.claude\projects\<项目>\<session_id>.jsonl`）：等你批准期间这个文件不动，
+一批准 Claude 立刻往里写，灯就在下一次刷新（400ms 内）转成忙碌红灯。
+
+判据是文件写没写、不是等了多久 —— 你真的离开没批准时，红+橙照常一直闪。
+
 ### 橙灯一直亮着不灭
 
 可能是某个子 Agent 的结束事件漏触发了，残留了标记文件。有两道兜底：会话结束（`SessionEnd`）时清理，或标记文件超过 4 小时自动失效。

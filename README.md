@@ -59,6 +59,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 tasklight/
 ├── state.py       灯色判定（纯函数，零 I/O）
 ├── store.py       槽位读写、陈旧清理、窗口位置
+├── transcript.py  授权后解除等待（读会话 transcript 判活）
 ├── config.py      闪烁配置
 ├── assets.py      灯态图加载与红+橙合成
 ├── layered.py     Win32 分层窗口逐像素 alpha 绘制

@@ -55,6 +55,30 @@
 
 ---
 
+## 关键发现 3：授权通过后没有任何状态事件
+
+`Notification(permission_prompt)` 把会话置为 waiting，但**批准之后 Claude Code 不再发任何状态事件** —— 下一个只有本轮结束的 `Stop`。槽位会一直停在 waiting，红+橙闪到你提交下一条消息为止。
+
+补这个缺口的正路是挂 `PostToolUse`，但那是每次工具调用都要冷启动一个 Python 进程的中频 hook（设计上刻意否决过）。改从面板侧读会话 transcript 判活，零新增 hook。
+
+判据成立的两项取证（扫全部 19 万行 transcript）：
+
+| 待验证 | 结论 |
+|---|---|
+| 等待授权期间 transcript 会不会被写入？ | **不会**。存在 2333 处 `assistant(tool_use) → user(tool_result)` 的相邻长间隔，最长 8 小时，中间零行 |
+| 权限提示本身会写 `system` 行吗？ | **不会**。紧跟 `tool_use` 的 `system` 行全库仅 4 条，均为 `model_refusal_fallback` / `informational` |
+| 子 Agent 会写主会话 transcript 吗？ | **不会**。19 万行中 `isSidechain` 行为 0，子 Agent 走独立文件 |
+
+## 关键发现 4：Windows 上 `os.replace` 会被读句柄挡掉，静默丢更新
+
+面板每 400ms 读一遍全部槽位，hook 恰好在那几十微秒里落盘，`os.replace` 就抛 `PermissionError`（WinError 5）—— 而 hook 的顶层 `except` 把它吞掉，**那一次状态更新永久丢失**，灯停在旧状态不动。
+
+现场证据：`sessions` 目录里留下过三个内容完整的 `.tmp`（8-04 / 8-11 / 8-14 各一个）。压测复现：读线程死循环时 400 次写入丢 157 次；加退避重试后同场景丢 10 次，按真实的 400ms 刷新节奏则 0/300。
+
+POSIX 上 `rename` 不受读句柄影响，这是 Windows 特有语义 —— 原子写在这里**必须配退避重试**才算数。
+
+---
+
 ## 排查过程中的两个假信号
 
 记录下来，避免以后重蹈覆辙：
