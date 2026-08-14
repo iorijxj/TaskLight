@@ -18,6 +18,7 @@ TICK_MS = 400
 SCAN_INTERVAL = 2.0
 # 清孤儿标记是垃圾回收，不是状态判定 —— 没必要跟着 400ms 的刷新节奏跑
 PRUNE_INTERVAL = 60.0
+CONFIG_SAVE_DEBOUNCE_MS = 400
 # Local\ 而非 Global\：单实例是「每个登录会话一个」的语义。用 Global\ 会让
 # 多用户同时登录时第二个用户启动不了，也让任何低权限进程能抢占这个名字。
 INSTANCE_MUTEX = "Local\\TaskLight.SingleInstance"
@@ -39,6 +40,7 @@ class App:
         self._visible = True
         self._scan_at = 0.0
         self._prune_at = 0.0
+        self._save_job = None
         self._transcripts = TranscriptWatcher()
         self._window.protocol("WM_DELETE_WINDOW", self.quit)
 
@@ -99,11 +101,22 @@ class App:
         self._root.after(0, self.quit)
 
     def _apply_config(self, config) -> None:
+        """预览立刻生效，落盘等你停手 —— 拖一次滑块要触发约 200 次回调，
+        每次都写盘就是 200 次 mkdir+write+replace 压在 GUI 线程上。"""
         self._config = config
         self._widget.set_config(config)
-        config_module.save(store.DEFAULT_ROOT, config)
+        if self._save_job is not None:
+            self._root.after_cancel(self._save_job)
+        self._save_job = self._root.after(CONFIG_SAVE_DEBOUNCE_MS, self._flush_config)
+
+    def _flush_config(self) -> None:
+        self._save_job = None
+        config_module.save(store.DEFAULT_ROOT, self._config)
 
     def quit(self) -> None:
+        if self._save_job is not None:
+            self._root.after_cancel(self._save_job)
+            self._flush_config()   # 改完设置直接退出的，别把改动丢了
         self._tray.stop()
         self._root.destroy()
 
