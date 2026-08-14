@@ -9,6 +9,7 @@ Windows 桌面红绿灯，余光一扫就知道 Claude Code 在忙什么。
 | 🔴🟠 红+橙 | Claude 停下来等你**批准权限** —— 不回去它就一直卡着 | **快闪** |
 | 🔴 红 | Claude 正在干活，可以走开 | 慢闪 |
 | 🟠 橙 | 前台都停了，但后台子 Agent / Task / Bash 还在跑 | 慢闪 |
+| 🟠🟢 橙+绿 | 只剩你手动起的常驻开发服务（`uvicorn` / `next dev` …）挂着 | 慢闪（更慢） |
 | 🟢 绿 | 全部完成，待机 | 常亮 |
 
 闪烁节奏和规则可在**托盘右键 → 设置**里改，作用到每一行；托盘图标本身取所有项目里最紧急的那个颜色。
@@ -49,7 +50,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 
 **全部用低频 hook。** 挂的 10 个事件都是每轮对话触发一次的，刻意不用 `PreToolUse`/`PostToolUse` —— Windows 上每次 hook 都要冷启动一个 Python 进程（约 100ms），挂在高频事件上会实打实拖慢 Claude Code。
 
-**后台任务不靠推断。** `Stop` 的 payload 直接带 `background_tasks` 列表，是 Claude Code 给出的事实，不用扫进程树去猜。
+**后台任务不靠推断。** `Stop` 的 payload 直接带 `background_tasks` 列表，是 Claude Code 给出的事实，不用扫进程树去猜。运行中的任务再按命令文本分成「常驻开发服务」与「真后台任务」—— 开发服务永不自行退出，跟真后台任务共用一盏橙灯的话橙灯就永远亮着，也就不再有提醒意义。
 
 **子 Agent 计数用「一个 ID 一个空文件」。** 并行派多个 Agent 时 `SubagentStart` 会并发触发，读-改-写同一个 JSON 必然丢更新；一个 Agent 一个空文件则天然无竞争、不用加锁。
 
@@ -74,8 +75,8 @@ install_hooks.py          幂等安装 / 卸载
 ## 开发
 
 ```powershell
-python -m pytest -q                 # 103 项测试
-python scripts/preview_widget.py    # 手动预览四种灯态
+python -m pytest -q                 # 235 项测试
+python scripts/preview_widget.py    # 手动预览五种灯态
 ```
 
 设计文档见 `docs/superpowers/specs/`，hook payload 实测结论见 `docs/hook-payload-findings.md`。
