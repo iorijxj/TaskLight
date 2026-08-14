@@ -16,6 +16,8 @@ from tasklight.winproc import any_claude_alive, claim_single_instance, snapshot
 
 TICK_MS = 400
 SCAN_INTERVAL = 2.0
+# 清孤儿标记是垃圾回收，不是状态判定 —— 没必要跟着 400ms 的刷新节奏跑
+PRUNE_INTERVAL = 60.0
 # Local\ 而非 Global\：单实例是「每个登录会话一个」的语义。用 Global\ 会让
 # 多用户同时登录时第二个用户启动不了，也让任何低权限进程能抢占这个名字。
 INSTANCE_MUTEX = "Local\\TaskLight.SingleInstance"
@@ -36,6 +38,7 @@ class App:
         )
         self._visible = True
         self._scan_at = 0.0
+        self._prune_at = 0.0
         self._transcripts = TranscriptWatcher()
         self._window.protocol("WM_DELETE_WINDOW", self.quit)
 
@@ -47,13 +50,19 @@ class App:
 
     def _tick(self) -> None:
         now = time.time()
-        store.prune_orphans(store.DEFAULT_ROOT, now)
         slots = self._drop_if_claude_gone(store.read_slots(store.DEFAULT_ROOT, now), now)
         slots = clear_resumed_waiting(slots, self._transcripts)
+        self._prune_marks(slots, now)
         rows = group_rows(slots)
         self._widget.render(rows)
         self._tray.update(resolve(slots), summarize(rows))
         self._root.after(TICK_MS, self._tick)
+
+    def _prune_marks(self, slots, now: float) -> None:
+        if now - self._prune_at < PRUNE_INTERVAL:
+            return
+        self._prune_at = now
+        store.prune_orphans(store.DEFAULT_ROOT, {s.session_id for s in slots}, now)
 
     def _drop_if_claude_gone(self, slots, now: float):
         """崩溃兜底：一个 claude.exe 都不在了就清空槽位。

@@ -168,14 +168,15 @@ def read_slots(root: Path, now: float) -> list[Slot]:
     return slots
 
 
-def prune_orphans(root: Path, now: float) -> None:
-    known = {s.session_id for s in read_slots(root, now)}
+def prune_orphans(root: Path, known_ids: set[str], now: float) -> None:
+    """槽位由调用方读一次传进来 —— 这里再读一遍等于每轮把槽位目录读两遍，
+    既费 I/O，又多开一次文件句柄去撞 hook 的 os.replace（见 _replace_retrying）。"""
     for kind in MARK_KINDS:
         base = root / kind
         if not base.is_dir():
             continue
         for directory in base.iterdir():
-            if directory.name not in known:
+            if directory.name not in known_ids:
                 _rmtree(directory)
                 continue
             _prune_stale_marks(directory, now)

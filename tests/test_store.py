@@ -70,15 +70,29 @@ def test_删除会话连带清掉标记(tmp_path):
 
 def test_清理无主标记目录(tmp_path):
     store.mark_add(tmp_path, "agents", "ghost", "sub_1")
-    store.prune_orphans(tmp_path, now=time.time())
+    store.prune_orphans(tmp_path, known_ids=set(), now=time.time())
     assert not (tmp_path / "agents" / "ghost").exists()
 
 
 def test_清理超时标记文件(tmp_path):
-    store.write_slot(tmp_path, "sess-1", state=SESSION_IDLE)
     store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
-    store.prune_orphans(tmp_path, now=time.time() + store.STALE_SECONDS + 1)
+    store.prune_orphans(
+        tmp_path, known_ids={"sess-1"}, now=time.time() + store.STALE_SECONDS + 1
+    )
     assert not (tmp_path / "agents" / "sess-1" / "sub_1").exists()
+
+
+def test_清理时不再重复读槽位(tmp_path, monkeypatch):
+    """槽位由调用方读一次传进来。面板每 400ms 跑一轮，多读一遍既费 I/O，
+    又多开一次文件句柄去撞 hook 的 os.replace。"""
+    store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
+
+    def boom(*_a, **_k):
+        raise AssertionError("prune_orphans 不该自己读槽位")
+
+    monkeypatch.setattr(store, "read_slots", boom)
+    store.prune_orphans(tmp_path, known_ids={"sess-1"}, now=time.time())
+    assert (tmp_path / "agents" / "sess-1" / "sub_1").exists()
 
 
 def test_清空全部(tmp_path):
