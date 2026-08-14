@@ -144,3 +144,37 @@ def test_窗口配置覆写而非追加(tmp_path):
 def test_不残留临时文件(tmp_path):
     store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
     assert list((tmp_path / "sessions").glob("*.tmp")) == []
+
+
+def test_替换被占用时重试而非丢失更新(tmp_path, monkeypatch):
+    """Windows 上面板正读着槽位时 os.replace 会抛 PermissionError，
+    hook 的顶层 except 会把它吞掉 —— 那一次状态更新就永久丢了。"""
+    store.write_slot(tmp_path, "sess-1", state=SESSION_IDLE)
+    real_replace = store.os.replace
+    calls = []
+
+    def flaky_replace(src, dst):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise PermissionError(5, "被占用")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(store.os, "replace", flaky_replace)
+    monkeypatch.setattr(store.time, "sleep", lambda _s: None)
+    store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
+
+    assert store.read_slots(tmp_path, time.time())[0].state == SESSION_BUSY
+    assert list((tmp_path / "sessions").glob("*.tmp")) == []
+
+
+def test_替换始终失败时不残留临时文件(tmp_path, monkeypatch):
+    def always_busy(src, dst):
+        raise PermissionError(5, "被占用")
+
+    monkeypatch.setattr(store.os, "replace", always_busy)
+    monkeypatch.setattr(store.time, "sleep", lambda _s: None)
+    try:
+        store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
+    except PermissionError:
+        pass
+    assert list((tmp_path / "sessions").glob("*.tmp")) == []

@@ -15,6 +15,28 @@ MARK_KINDS = ("agents", "tasks")
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
+REPLACE_RETRIES = 5
+REPLACE_BACKOFF = 0.02
+
+
+def _replace_retrying(tmp: Path, path: Path) -> None:
+    """Windows 上目标被别的进程打开着读时，os.replace 抛 PermissionError（WinError 5）。
+
+    面板每 400ms 读一遍全部槽位，hook 恰好在那几十微秒里落盘就会撞上，而 hook 的
+    顶层 except 把异常吞掉 —— 那一次状态更新永久丢失，灯停在旧状态不动（实测
+    sessions 目录里留下过三个内容完整的 .tmp，就是撞上的现场）。读句柄存在的时间
+    极短，退避重试足以躲开；真的重试到底就删掉自己的 tmp，不留垃圾。
+    """
+    for attempt in range(REPLACE_RETRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_RETRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(REPLACE_BACKOFF * (attempt + 1))
+
 
 def _rmtree(path: Path) -> None:
     """按需引入 shutil：顶层 import 它要 20ms（连带 bz2/lzma），
@@ -79,7 +101,7 @@ def write_slot(root: Path, session_id: str, **fields) -> None:
     merged["updated_at"] = time.time()
     tmp = path.with_name(f"{sid}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    _replace_retrying(tmp, path)
 
 
 def mark_add(root: Path, kind: str, session_id: str, item_id: str) -> None:
