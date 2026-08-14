@@ -61,13 +61,30 @@
 
 补这个缺口的正路是挂 `PostToolUse`，但那是每次工具调用都要冷启动一个 Python 进程的中频 hook（设计上刻意否决过）。改从面板侧读会话 transcript 判活，零新增 hook。
 
-判据成立的两项取证（扫全部 19 万行 transcript）：
+取证（扫全部 19 万行 transcript）：
 
 | 待验证 | 结论 |
 |---|---|
-| 等待授权期间 transcript 会不会被写入？ | **不会**。存在 2333 处 `assistant(tool_use) → user(tool_result)` 的相邻长间隔，最长 8 小时，中间零行 |
+| 等待授权期间 transcript 会不会被写入？ | **会，12.6%**。见下，这一条一开始判错了 |
 | 权限提示本身会写 `system` 行吗？ | **不会**。紧跟 `tool_use` 的 `system` 行全库仅 4 条，均为 `model_refusal_fallback` / `informational` |
 | 子 Agent 会写主会话 transcript 吗？ | **不会**。19 万行中 `isSidechain` 行为 0，子 Agent 走独立文件 |
+
+### 一个自己踩的统计陷阱
+
+最初的取证是「统计 `assistant(tool_use) → user(tool_result)` 的**相邻**长间隔」，得到 2333 处、最长 8 小时、中间零行，据此认定「等待期间不写入」。
+
+这是幸存者偏差 —— **中间夹了东西的窗口，本来就不满足「相邻」，全被统计漏掉了**。改成按 tool_use 起、tool_result 止逐窗口扫描后：2439 个等待窗口里有 308 个（12.6%）夹着其他行。
+
+| 窗口内出现的行 | 次数 | 什么时候产生 |
+|---|---|---|
+| `queue-operation` | 274 | 你在等授权时先把下一句话打进去了 |
+| `last-prompt` / `ai-title` / `mode` | 702 | 会话元数据，无 `timestamp` |
+| `permission-mode` | 96 | 切权限模式 |
+| `attachment` / `file-history-delta` | 8 | 旁路记录，带 `timestamp` |
+
+所以判据不能是文件 mtime，得是**最后一条 `type` 为 `user` / `assistant` 的行的时间戳**。只有这两类带 `timestamp` 且代表会话真的推进；元数据行连 `timestamp` 都没有。
+
+真实数据上的反证：一个 idle 会话的 mtime 比槽位新 3360 秒，但最后一条对话行比槽位早 186 秒 —— 按 mtime 判会点亮成红灯，按对话行判才是对的。
 
 ## 关键发现 4：Windows 上 `os.replace` 会被读句柄挡掉，静默丢更新
 

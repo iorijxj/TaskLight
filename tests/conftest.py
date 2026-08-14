@@ -6,10 +6,11 @@ from tasklight.config import Config
 from tasklight.widget import TrafficLightWidget
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def tk_root():
-    """整个模块共用一个 Tk：反复 Tk()+destroy() 会让 Tcl 解释器失效
-    （报 invalid command name "tcl_findLibrary"）。"""
+    """整个测试会话共用一个 Tk：反复 Tk()+destroy() 会让 Tcl 解释器失效
+    （报 invalid command name "tcl_findLibrary"）。scope 必须是 session ——
+    用 module 的话两个测试模块各建一个 Tk，实测约三成的运行会挂在第二个上。"""
     root = tk.Tk()
     root.withdraw()
     yield root

@@ -260,10 +260,15 @@ Remove-Item -Recurse -ErrorAction SilentlyContinue $env:USERPROFILE\.claude\task
 
 已修复。Claude Code 在你批准之后不再发任何状态事件（下一个只有本轮结束的 `Stop`），
 所以槽位曾经会一直停在「等待确认」。现在 TaskLight 会读该会话的 transcript
-（`~\.claude\projects\<项目>\<session_id>.jsonl`）：等你批准期间这个文件不动，
-一批准 Claude 立刻往里写，灯就在下一次刷新（400ms 内）转成忙碌红灯。
+（`~\.claude\projects\<项目>\<session_id>.jsonl`），你一批准 Claude 就写下一条
+对话行，灯在下一次刷新（400ms 内）转成忙碌红灯。
 
-判据是文件写没写、不是等了多久 —— 你真的离开没批准时，红+橙照常一直闪。
+判据是**最后一条对话行写于何时**，不是文件改没改 —— 等授权期间照样会有
+`ai-title`、`mode` 这类元数据写进去，你先把下一句话打进去也会记一条
+`queue-operation`（实测 12.6% 的等待窗口里有这类写入）。只看文件时间的话，
+你人一离开红灯就自己灭了，而那正是最需要它闪的时候。
+
+判据也不是「等了多久」，所以你真的离开没批准时，红+橙照常一直闪。
 
 ### 橙灯一直亮着不灭
 
@@ -330,7 +335,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 
 ### 已知限制
 
-- 灯每 400ms 刷新，崩溃兜底每 2 秒检查一次
+- 灯每 400ms 刷新，崩溃兜底每 2 秒检查一次，孤儿标记清理每 60 秒一次
 - 仅支持 Windows（依赖 Win32 进程 API 和分层窗口）
 - 不监控 SSH / WSL 上的远程会话
 - hook 侧永远不能引入第三方库（命令行带 `-S` 跳过了 site-packages 扫描）
@@ -341,7 +346,8 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 | 项 | 开销 |
 |---|---|
 | hook 冷启动 | 约 100ms，每轮对话两次 |
-| GUI 轮询 | 每 400ms 读一次槽位，约 1ms |
+| GUI 轮询 | 每 400ms 读一次槽位：1 个会话 0.5ms，6 个 2.3ms，12 个 3.8ms |
+| 孤儿标记清理 | 每 60 秒一次，6 个会话约 0.8ms |
 | 进程快照 | 每 2 秒一次，446 个进程约 11ms |
 | 灯重绘 | 约 3ms，仅在灯色变化或闪烁翻转时 |
 
