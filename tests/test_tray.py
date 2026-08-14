@@ -77,6 +77,22 @@ def test_等待确认是橙环包红心():
     assert pixel(icon, center, edge)[:3] == _rgb(ICON_COLORS[Light.BACKGROUND])
 
 
+def test_常驻服务是橙环包绿心():
+    """跟悬浮窗的橙+绿同亮对齐：绿心表示不用你动手，橙环表示确实还有东西挂着。"""
+    from tasklight.tray import DOT_INSET, ICON_COLORS, ICON_SIZE, _make_icon
+
+    icon = _make_icon(Light.SERVICE)
+    center = ICON_SIZE // 2
+    assert pixel(icon, center, center)[:3] == _rgb(ICON_COLORS[Light.IDLE])
+    assert pixel(icon, center, DOT_INSET + 2)[:3] == _rgb(ICON_COLORS[Light.BACKGROUND])
+
+
+def test_常驻服务与后台运行的图标不同():
+    from tasklight.tray import _make_icon
+
+    assert _make_icon(Light.SERVICE).tobytes() != _make_icon(Light.BACKGROUND).tobytes()
+
+
 def test_其余灯色仍是单色圆():
     from tasklight.tray import DOT_INSET, ICON_COLORS, ICON_SIZE, _make_icon
 

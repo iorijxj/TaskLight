@@ -10,7 +10,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tasklight import store  # noqa: E402
-from tasklight.state import SESSION_BUSY, SESSION_IDLE, SESSION_WAITING  # noqa: E402
+from tasklight.state import (  # noqa: E402
+    SESSION_BUSY,
+    SESSION_IDLE,
+    SESSION_WAITING,
+    is_service_command,
+)
 
 PERMISSION_PROMPT = "permission_prompt"
 STATE_EVENTS = {
@@ -50,21 +55,33 @@ def _write_state(root: Path, session_id: str, state: str, payload: dict) -> None
     if payload.get("cwd"):
         fields["cwd"] = payload["cwd"]
     if "background_tasks" in payload:
-        fields["bg_count"] = _running_count(payload)
+        fields.update(_running_counts(payload))
     store.write_slot(root, session_id, **fields)
 
 
 def _write_background_count(root: Path, session_id: str, payload: dict) -> None:
     if "background_tasks" not in payload:
         return
-    store.write_slot(root, session_id, bg_count=_running_count(payload))
+    store.write_slot(root, session_id, **_running_counts(payload))
 
 
-def _running_count(payload: dict) -> int:
-    """Stop / SubagentStop 的 payload 直接给出该会话的后台任务列表，
-    无需扫进程推断。缺少 status 字段的按运行中计。"""
-    tasks = payload.get("background_tasks") or []
-    return sum(1 for t in tasks if (t or {}).get("status", "running") == "running")
+def _running_counts(payload: dict) -> dict[str, int]:
+    """Stop / SubagentStop 的 payload 直接给出该会话的后台任务列表，无需扫进程推断。
+
+    运行中的任务按命令分成两类：手动起的常驻开发服务（`svc_count`）与真正
+    「等它跑完」的后台任务（`bg_count`）—— 前者永不自己退出，跟后者共用一盏
+    橙灯的话，橙灯就永远亮着，也就不再有提醒意义。缺少 status 字段的按运行中计。
+    """
+    plain = services = 0
+    for task in payload.get("background_tasks") or []:
+        task = task or {}
+        if task.get("status", "running") != "running":
+            continue
+        if is_service_command(task.get("command")):
+            services += 1
+        else:
+            plain += 1
+    return {"bg_count": plain, "svc_count": services}
 
 
 def main() -> None:

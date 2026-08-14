@@ -36,6 +36,17 @@ def test_缺bg_count字段时按零读(tmp_path):
     assert store.read_slots(tmp_path, now=time.time())[0].bg_count == 0
 
 
+def test_缺svc_count字段时按零读(tmp_path):
+    """老版本写下的槽位不含这个字段，读到时不能崩也不能凭空亮灯。"""
+    store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
+    assert store.read_slots(tmp_path, now=time.time())[0].svc_count == 0
+
+
+def test_服务计数往返读写(tmp_path):
+    store.write_slot(tmp_path, "sess-1", svc_count=2)
+    assert store.read_slots(tmp_path, now=time.time())[0].svc_count == 2
+
+
 def test_陈旧槽位被丢弃(tmp_path):
     store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
     future = time.time() + store.STALE_SECONDS + 1

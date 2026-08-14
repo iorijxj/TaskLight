@@ -40,6 +40,8 @@ def lit_phase(light: Light, config: Config, now: float) -> bool:
         interval = config.blink_normal_ms / 1000
     elif light is Light.BACKGROUND and config.blink_background:
         interval = config.blink_normal_ms / 1000
+    elif light is Light.SERVICE and config.blink_service:
+        interval = config.blink_service_ms / 1000
     else:
         return True
     return int(now / interval) % 2 == 0

@@ -18,8 +18,11 @@ _HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 class Config:
     blink_normal_ms: int = 600
     blink_fast_ms: int = 250
+    # 常驻服务是「不用管我」的状态，默认闪得比常规慢，免得抢走真后台任务的注意力
+    blink_service_ms: int = 1200
     blink_busy: bool = True
     blink_background: bool = True
+    blink_service: bool = True
     text_color: str = "#ffffff"
     text_stroke_color: str = "#000000"
     text_backplate: bool = False
@@ -51,8 +54,12 @@ def from_dict(data: dict) -> Config:
             data.get("blink_normal_ms"), defaults.blink_normal_ms
         ),
         blink_fast_ms=_clamp_interval(data.get("blink_fast_ms"), defaults.blink_fast_ms),
+        blink_service_ms=_clamp_interval(
+            data.get("blink_service_ms"), defaults.blink_service_ms
+        ),
         blink_busy=bool(data.get("blink_busy", defaults.blink_busy)),
         blink_background=bool(data.get("blink_background", defaults.blink_background)),
+        blink_service=bool(data.get("blink_service", defaults.blink_service)),
         text_color=_valid_color(data.get("text_color"), defaults.text_color),
         text_stroke_color=_valid_color(
             data.get("text_stroke_color"), defaults.text_stroke_color

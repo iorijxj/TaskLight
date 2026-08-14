@@ -163,6 +163,7 @@ def read_slots(root: Path, now: float) -> list[Slot]:
                 updated_at=updated_at,
                 pending_agents=_count_marks(root, "agents", sid, now),
                 pending_tasks=_count_marks(root, "tasks", sid, now),
+                svc_count=int(data.get("svc_count") or 0),
             )
         )
     return slots

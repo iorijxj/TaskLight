@@ -16,21 +16,24 @@ ICON_COLORS = {
     Light.WAITING: "#ff2a2a",
     Light.BUSY: "#ff2a2a",
     Light.BACKGROUND: "#ff9500",
+    Light.SERVICE: "#22c55e",
     Light.IDLE: "#22c55e",
 }
+# 两种双色态都是「橙环 + 内心」，内心色即 ICON_COLORS[light]
+RINGED_LIGHTS = (Light.WAITING, Light.SERVICE)
 
 
 def _make_icon(light: Light) -> Image.Image:
-    """等待确认画成橙环包红心，其余是单色圆。
+    """等待确认画成橙环包红心，常驻服务画成橙环包绿心，其余是单色圆。
 
     托盘菜单第一项就是「隐藏悬浮窗」，藏起来之后托盘是唯一的信息源 ——
     「等你授权」和「在忙」要是同一个红点，最该催你的状态就没了标识。
-    环用橙色，与悬浮窗红+橙同亮的语义对上。
+    环用橙色，与悬浮窗红+橙、橙+绿同亮的语义对上。
     """
     image = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     box = (DOT_INSET, DOT_INSET, ICON_SIZE - DOT_INSET, ICON_SIZE - DOT_INSET)
-    if light is Light.WAITING:
+    if light in RINGED_LIGHTS:
         draw.ellipse(box, fill=ICON_COLORS[Light.BACKGROUND])
         left, top, right, bottom = box
         box = (

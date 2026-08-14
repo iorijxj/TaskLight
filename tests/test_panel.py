@@ -5,7 +5,7 @@ from PIL import Image
 from tasklight import panel
 from tasklight.state import Light, ProjectRow
 
-ALL_LIGHTS = [Light.WAITING, Light.BUSY, Light.BACKGROUND, Light.IDLE]
+ALL_LIGHTS = [Light.WAITING, Light.BUSY, Light.BACKGROUND, Light.SERVICE, Light.IDLE]
 
 
 def rows_of(*lights, name="proj"):
@@ -21,10 +21,26 @@ def test_单行各灯态渲染成功(light):
 
 
 def test_多行高度随行数增长():
+    count = len(ALL_LIGHTS)
     rows = rows_of(*ALL_LIGHTS)
-    image = panel.render_panel(rows, (True,) * 4, 340)
-    assert image.size == (340, panel.panel_height(4, 340))
-    assert panel.panel_height(4, 340) == 4 * panel.row_height(340)
+    image = panel.render_panel(rows, (True,) * count, 340)
+    assert image.size == (340, panel.panel_height(count, 340))
+    assert panel.panel_height(count, 340) == count * panel.row_height(340)
+
+
+def test_常驻服务用橙加绿的帧():
+    """橙+绿必须跟单橙、单绿、红+橙都不同，否则四种状态在面板上分不开。"""
+    from tasklight import assets
+
+    frames = assets.build_frames()
+    combined = frames[panel.LIGHT_TO_FRAME[Light.SERVICE]]
+    for other in (
+        assets.FRAME_ORANGE,
+        assets.FRAME_GREEN,
+        assets.FRAME_RED_ORANGE,
+        assets.FRAME_DARK,
+    ):
+        assert combined.tobytes() != frames[other].tobytes()
 
 
 def test_熄灭相位不抛异常():
@@ -99,4 +115,4 @@ def test_传入配置的各种组合不抛异常():
         Config(text_backplate=True, text_color="#ffaa00"),
         None,
     ):
-        panel.render_panel(rows_of(*ALL_LIGHTS), (True,) * 4, 180, c)
+        panel.render_panel(rows_of(*ALL_LIGHTS), (True,) * len(ALL_LIGHTS), 180, c)

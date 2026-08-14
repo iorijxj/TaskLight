@@ -11,12 +11,14 @@ from tasklight.widget import BLINK_TICK_MS, TrafficLightWidget
 
 SEQUENCE = [
     [ProjectRow(name="idle-proj", light=Light.IDLE)],
+    [ProjectRow(name="service-proj", light=Light.SERVICE)],
     [ProjectRow(name="bg-proj", light=Light.BACKGROUND)],
     [ProjectRow(name="busy-proj", light=Light.BUSY)],
     [ProjectRow(name="waiting-proj", light=Light.WAITING)],
     [
         ProjectRow(name="waiting-proj", light=Light.WAITING),
         ProjectRow(name="busy-proj", light=Light.BUSY),
+        ProjectRow(name="service-proj", light=Light.SERVICE),
         ProjectRow(name="idle-proj", light=Light.IDLE),
     ],
 ]

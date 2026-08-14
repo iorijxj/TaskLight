@@ -13,6 +13,7 @@ LIGHT_TO_FRAME = {
     Light.WAITING: assets.FRAME_RED_ORANGE,
     Light.BUSY: assets.FRAME_RED,
     Light.BACKGROUND: assets.FRAME_ORANGE,
+    Light.SERVICE: assets.FRAME_ORANGE_GREEN,
     Light.IDLE: assets.FRAME_GREEN,
 }
 

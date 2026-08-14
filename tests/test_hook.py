@@ -147,6 +147,99 @@ def test_没有background_tasks字段时不动计数(tmp_path):
     assert only_slot(tmp_path).bg_count == 1
 
 
+def test_常驻服务单独计数而不进后台计数(tmp_path):
+    handle(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "s1",
+            "background_tasks": [
+                {"id": "b1", "status": "running", "command": "uvicorn app.main:app --port 18832"}
+            ],
+        },
+        tmp_path,
+    )
+    slot = only_slot(tmp_path)
+    assert slot.bg_count == 0
+    assert slot.svc_count == 1
+
+
+def test_服务与后台任务同时存在时分开计数(tmp_path):
+    handle(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "s1",
+            "background_tasks": [
+                {"id": "b1", "status": "running", "command": "pnpm exec next dev -p 13002"},
+                {"id": "b2", "status": "running", "command": "uvicorn app.main:app --port 19528"},
+                {"id": "b3", "status": "running", "command": "sleep 295; tail -2 run.log"},
+            ],
+        },
+        tmp_path,
+    )
+    slot = only_slot(tmp_path)
+    assert slot.bg_count == 1
+    assert slot.svc_count == 2
+
+
+def test_已停掉的服务不计数(tmp_path):
+    handle(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "s1",
+            "background_tasks": [
+                {"id": "b1", "status": "completed", "command": "uvicorn app.main:app"}
+            ],
+        },
+        tmp_path,
+    )
+    assert only_slot(tmp_path).svc_count == 0
+
+
+def test_服务计数清空后归零(tmp_path):
+    handle(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "s1",
+            "background_tasks": [{"id": "b1", "command": "uvicorn app.main:app"}],
+        },
+        tmp_path,
+    )
+    assert only_slot(tmp_path).svc_count == 1
+    handle({"hook_event_name": "Stop", "session_id": "s1", "background_tasks": []}, tmp_path)
+    assert only_slot(tmp_path).svc_count == 0
+
+
+def test_没有command字段的后台任务算普通任务(tmp_path):
+    """实测 payload 一直带 command，但缺了也不能把它错判成「不用管」的服务。"""
+    handle(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "s1",
+            "background_tasks": [{"id": "b1", "status": "running"}],
+        },
+        tmp_path,
+    )
+    slot = only_slot(tmp_path)
+    assert slot.bg_count == 1
+    assert slot.svc_count == 0
+
+
+def test_子agent结束时也更新服务计数(tmp_path):
+    handle({"hook_event_name": "SessionStart", "session_id": "s1"}, tmp_path)
+    handle(
+        {
+            "hook_event_name": "SubagentStop",
+            "session_id": "s1",
+            "agent_id": "a1",
+            "background_tasks": [
+                {"id": "b1", "status": "running", "command": "vite --port 5173"}
+            ],
+        },
+        tmp_path,
+    )
+    assert only_slot(tmp_path).svc_count == 1
+
+
 def test_子agent结束时也更新后台计数(tmp_path):
     handle({"hook_event_name": "SessionStart", "session_id": "s1"}, tmp_path)
     handle(

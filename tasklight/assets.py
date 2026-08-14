@@ -1,4 +1,4 @@
-"""红绿灯图片资源。四张独立 PNG 各对应一盏灯，另合成一张红+橙同亮。"""
+"""红绿灯图片资源。四张独立 PNG 各对应一盏灯，另合成红+橙、橙+绿两张同亮图。"""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -12,6 +12,7 @@ FRAME_RED = "red"
 FRAME_ORANGE = "orange"
 FRAME_GREEN = "green"
 FRAME_RED_ORANGE = "red_orange"
+FRAME_ORANGE_GREEN = "orange_green"
 FRAME_DARK = "none"
 
 SOURCE_FILES = {
@@ -34,6 +35,7 @@ def build_frames() -> dict[str, Image.Image]:
             (BASE_WIDTH, round(image.height * scale)), Image.LANCZOS
         )
     frames[FRAME_RED_ORANGE] = _combine(frames[FRAME_RED], frames[FRAME_ORANGE])
+    frames[FRAME_ORANGE_GREEN] = _combine(frames[FRAME_ORANGE], frames[FRAME_GREEN])
     return frames
 
 

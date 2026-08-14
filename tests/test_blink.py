@@ -33,6 +33,24 @@ def test_关闭后台闪烁后常亮():
     assert all(lit_phase(Light.BACKGROUND, c, now=t) for t in (0.0, 0.7, 1.3))
 
 
+def test_常驻服务按自己的间隔闪():
+    """它跟后台任务共用一个间隔就没法「一眼区分」了，所以独立成一档。"""
+    c = Config(blink_service_ms=1000, blink_normal_ms=200)
+    assert lit_phase(Light.SERVICE, c, now=0.3) is True
+    assert lit_phase(Light.SERVICE, c, now=1.2) is False
+    assert lit_phase(Light.SERVICE, c, now=2.1) is True
+
+
+def test_关闭常驻服务闪烁后常亮():
+    c = Config(blink_service=False, blink_service_ms=1000)
+    assert all(lit_phase(Light.SERVICE, c, now=t) for t in (0.0, 1.2, 2.5))
+
+
+def test_关闭后台闪烁不影响常驻服务():
+    c = Config(blink_background=False, blink_service_ms=1000)
+    assert lit_phase(Light.SERVICE, c, now=1.2) is False
+
+
 def test_待机永远常亮():
     assert all(lit_phase(Light.IDLE, Config(), now=t) for t in (0.0, 0.7, 1.3))
 

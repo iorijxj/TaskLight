@@ -42,8 +42,10 @@ class SettingsWindow:
 
         self._busy = tk.BooleanVar(value=config.blink_busy)
         self._background = tk.BooleanVar(value=config.blink_background)
+        self._service = tk.BooleanVar(value=config.blink_service)
         self._normal = tk.IntVar(value=config.blink_normal_ms)
         self._fast = tk.IntVar(value=config.blink_fast_ms)
+        self._service_ms = tk.IntVar(value=config.blink_service_ms)
 
         ttk.Label(frame, text="哪些状态闪烁", font=("Microsoft YaHei UI", 9, "bold")).grid(
             row=0, column=0, columnspan=2, sticky="w"
@@ -54,34 +56,38 @@ class SettingsWindow:
         ttk.Checkbutton(frame, text="后台运行（橙灯）", variable=self._background).grid(
             row=2, column=0, columnspan=2, sticky="w", pady=2
         )
+        ttk.Checkbutton(
+            frame, text="常驻服务（橙+绿）", variable=self._service
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
         ttk.Label(frame, text="等待确认（红+橙）始终闪烁，不可关闭", foreground="#888").grid(
-            row=3, column=0, columnspan=2, sticky="w", pady=(0, PAD)
+            row=4, column=0, columnspan=2, sticky="w", pady=(0, PAD)
         )
 
         ttk.Label(frame, text="闪烁间隔", font=("Microsoft YaHei UI", 9, "bold")).grid(
-            row=4, column=0, columnspan=2, sticky="w"
+            row=5, column=0, columnspan=2, sticky="w"
         )
-        self._add_slider(frame, 5, "常规", self._normal)
-        self._add_slider(frame, 6, "等待确认", self._fast)
+        self._add_slider(frame, 6, "常规", self._normal)
+        self._add_slider(frame, 7, "等待确认", self._fast)
+        self._add_slider(frame, 8, "常驻服务", self._service_ms)
 
         self._text_color = tk.StringVar(value=config.text_color)
         self._stroke_color = tk.StringVar(value=config.text_stroke_color)
         self._backplate = tk.BooleanVar(value=config.text_backplate)
 
         ttk.Label(frame, text="项目名文字", font=("Microsoft YaHei UI", 9, "bold")).grid(
-            row=7, column=0, columnspan=2, sticky="w", pady=(PAD, 0)
+            row=9, column=0, columnspan=2, sticky="w", pady=(PAD, 0)
         )
-        self._add_color_picker(frame, 8, "文字颜色", self._text_color)
-        self._add_color_picker(frame, 9, "描边颜色", self._stroke_color)
+        self._add_color_picker(frame, 10, "文字颜色", self._text_color)
+        self._add_color_picker(frame, 11, "描边颜色", self._stroke_color)
         ttk.Checkbutton(frame, text="文字加半透明底板", variable=self._backplate).grid(
-            row=10, column=0, columnspan=2, sticky="w", pady=2
+            row=12, column=0, columnspan=2, sticky="w", pady=2
         )
 
-        for var in (self._busy, self._background, self._backplate):
+        for var in (self._busy, self._background, self._service, self._backplate):
             var.trace_add("write", lambda *_: self._apply())
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=11, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
+        buttons.grid(row=13, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
         ttk.Button(buttons, text="恢复默认", command=self._reset).grid(row=0, column=0, padx=4)
         ttk.Button(buttons, text="关闭", command=self._close).grid(row=0, column=1)
 
@@ -132,8 +138,10 @@ class SettingsWindow:
         return Config(
             blink_normal_ms=int(self._normal.get()),
             blink_fast_ms=int(self._fast.get()),
+            blink_service_ms=int(self._service_ms.get()),
             blink_busy=bool(self._busy.get()),
             blink_background=bool(self._background.get()),
+            blink_service=bool(self._service.get()),
             text_color=self._text_color.get(),
             text_stroke_color=self._stroke_color.get(),
             text_backplate=bool(self._backplate.get()),
@@ -147,8 +155,10 @@ class SettingsWindow:
         defaults = Config()
         self._normal.set(defaults.blink_normal_ms)
         self._fast.set(defaults.blink_fast_ms)
+        self._service_ms.set(defaults.blink_service_ms)
         self._busy.set(defaults.blink_busy)
         self._background.set(defaults.blink_background)
+        self._service.set(defaults.blink_service)
         self._text_color.set(defaults.text_color)
         self._stroke_color.set(defaults.text_stroke_color)
         self._backplate.set(defaults.text_backplate)

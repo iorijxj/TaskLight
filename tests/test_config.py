@@ -50,6 +50,31 @@ def test_不残留临时文件(tmp_path):
     assert list(tmp_path.glob("*.tmp")) == []
 
 
+def test_常驻服务默认闪得比常规慢():
+    """它是「不用管我」的状态，闪快了反而抢注意力。"""
+    c = cfg.Config()
+    assert c.blink_service_ms > c.blink_normal_ms
+    assert c.blink_service is True
+
+
+def test_常驻服务间隔被夹在上下限内():
+    assert cfg.from_dict({"blink_service_ms": 1}).blink_service_ms == cfg.MIN_INTERVAL_MS
+    assert cfg.from_dict({"blink_service_ms": 999999}).blink_service_ms == cfg.MAX_INTERVAL_MS
+
+
+def test_常驻服务间隔非数字时退回默认():
+    assert (
+        cfg.from_dict({"blink_service_ms": "慢一点"}).blink_service_ms
+        == cfg.Config().blink_service_ms
+    )
+
+
+def test_常驻服务配置往返读写(tmp_path):
+    c = cfg.Config(blink_service_ms=2000, blink_service=False)
+    cfg.save(tmp_path, c)
+    assert cfg.load(tmp_path) == c
+
+
 def test_文字样式默认值():
     c = cfg.Config()
     assert c.text_color == "#ffffff"
