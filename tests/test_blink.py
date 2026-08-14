@@ -1,32 +1,7 @@
-"""闪烁引擎的纯逻辑测试：不起真窗口，替换掉绘制。"""
-import tkinter as tk
-
-import pytest
-
+"""闪烁引擎的纯逻辑测试：不起真窗口，替换掉绘制。tk_root / widget 见 conftest.py。"""
 from tasklight.config import Config
 from tasklight.state import Light, ProjectRow
-from tasklight.widget import TrafficLightWidget, lit_phase
-
-
-@pytest.fixture(scope="module")
-def tk_root():
-    """整个模块共用一个 Tk：反复 Tk()+destroy() 会让 Tcl 解释器失效
-    （报 invalid command name "tcl_findLibrary"）。"""
-    root = tk.Tk()
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
-@pytest.fixture
-def widget(tk_root, monkeypatch):
-    # 别让测试读到真实的窗口位置配置
-    monkeypatch.setattr("tasklight.store.load_window", lambda *_a, **_k: None)
-    holder = tk.Toplevel(tk_root)
-    w = TrafficLightWidget(holder, Config())
-    w._hwnd = 0  # 让 _paint 直接返回，不碰 Win32
-    yield w
-    holder.destroy()
+from tasklight.widget import lit_phase
 
 
 def test_等待确认按快速间隔闪():
