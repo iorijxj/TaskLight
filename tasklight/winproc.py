@@ -81,14 +81,17 @@ def partition_by_claude(
 
     pid 不在进程表、或进程名已不是 claude.exe / node.exe（pid 被别的进程复用）都算已死。
     claude_pid == 0 是旧版本写的槽位，只能退回老办法：整机还有 claude.exe 就保留。
-    一个 claude.exe 都没有时全部算已死 —— 这是 pid 方案之外的崩溃兜底。
+    「整机没有 claude.exe」只用来判旧槽位：npm 安装的会话进程是 node.exe，
+    拿它判全部槽位会每 2 秒把 npm 用户的会话清空。
     """
-    if not any_claude_alive(table):
-        return [], list(slots)
+    claude_running = any_claude_alive(table)
     alive, dead = [], []
     for slot in slots:
         row = table.get(slot.claude_pid)
-        is_alive = slot.claude_pid == 0 or (row is not None and row.name in CLAUDE_PID_NAMES)
+        if slot.claude_pid == 0:
+            is_alive = claude_running
+        else:
+            is_alive = row is not None and row.name in CLAUDE_PID_NAMES
         (alive if is_alive else dead).append(slot)
     return alive, dead
 
@@ -158,10 +161,21 @@ class _MonitorInfo(ctypes.Structure):
     ]
 
 
+def _monitor_user32():
+    """HMONITOR 是指针宽度的句柄：ctypes 默认按 c_int 收返回值，64 位下会截断，
+    再传给 GetMonitorInfoW 就失败。"""
+    user32 = _windll("user32")
+    if user32 is not None:
+        user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MonitorInfo)]
+    return user32
+
+
 def monitor_work_area(x: int, y: int, user32=None) -> tuple[int, int, int, int] | None:
     """点 (x, y) 所在显示器的工作区（去掉任务栏）。Tk 的 winfo_screenwidth 只给
     主屏尺寸，拿它夹取会把副屏上的弹窗拉回主屏。取不到返回 None。"""
-    user32 = user32 or _windll("user32")
+    user32 = user32 or _monitor_user32()
     if user32 is None:
         return None
     monitor = user32.MonitorFromPoint(wintypes.POINT(x, y), MONITOR_DEFAULTTONEAREST)
@@ -179,7 +193,7 @@ MONITOR_DEFAULTTONULL = 0
 
 def point_on_monitor(x: int, y: int, user32=None) -> bool | None:
     """点是否落在任意一块显示器上；拿不到 user32 时返回 None 交给调用方兜底。"""
-    user32 = user32 or _windll("user32")
+    user32 = user32 or _monitor_user32()
     if user32 is None:
         return None
     return bool(user32.MonitorFromPoint(wintypes.POINT(x, y), MONITOR_DEFAULTTONULL))

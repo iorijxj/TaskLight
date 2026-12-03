@@ -517,3 +517,71 @@ def test_合法输入脚本以0退出并静默():
     )
     assert result.returncode == 0
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("entry", ["sdk-cli", "sdk-ts", "sdk-py"])
+def test_所有_sdk_入口都不写文件(tmp_path, entry):
+    """Agent SDK（TS/Python）发起的会话同样没人盯着，不该在面板上闪红灯。"""
+    handle(
+        {"hook_event_name": "UserPromptSubmit", "session_id": "s1"},
+        tmp_path,
+        env={"CLAUDE_CODE_ENTRYPOINT": entry},
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def notify(tmp_path, kind):
+    handle({"hook_event_name": "Notification", "session_id": "s1", "notification_type": kind},
+           tmp_path, env={})
+
+
+def agent_stop(tmp_path, agent_id, others=()):
+    tasks = [{"id": agent_id, "type": "subagent", "status": "running"}]
+    tasks += [{"id": o, "type": "subagent", "status": "running"} for o in others]
+    handle({"hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": agent_id,
+            "background_tasks": tasks}, tmp_path, env={})
+
+
+def test_后台agent授权后结束_主会话恢复进入等待前的状态(tmp_path):
+    """主会话已空闲，后台 agent 申请授权：批准后主 transcript 没有新行，
+    只能靠 SubagentStop 解除，否则红灯一直闪到下一次发消息。"""
+    handle({"hook_event_name": "Stop", "session_id": "s1"}, tmp_path, env={})
+    notify(tmp_path, "worker_permission_prompt")
+    assert only_slot(tmp_path).state == SESSION_WAITING
+    agent_stop(tmp_path, "a1")
+    assert only_slot(tmp_path).state == SESSION_IDLE
+
+
+def test_还有别的子agent在跑时不解除等待(tmp_path):
+    """不知道是哪个 agent 在等授权：宁可晚灭，不能早灭。"""
+    handle({"hook_event_name": "Stop", "session_id": "s1"}, tmp_path, env={})
+    notify(tmp_path, "agent_needs_input")
+    agent_stop(tmp_path, "a1", others=["a2"])
+    assert only_slot(tmp_path).state == SESSION_WAITING
+    agent_stop(tmp_path, "a2")
+    assert only_slot(tmp_path).state == SESSION_IDLE
+
+
+def test_主会话自己的授权等待不被子agent结束解除(tmp_path):
+    handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1"}, tmp_path, env={})
+    notify(tmp_path, "worker_permission_prompt")
+    notify(tmp_path, "permission_prompt")
+    agent_stop(tmp_path, "a1")
+    assert only_slot(tmp_path).state == SESSION_WAITING
+
+
+def test_连续两次子agent等待记住最初的状态(tmp_path):
+    handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1"}, tmp_path, env={})
+    notify(tmp_path, "worker_permission_prompt")
+    notify(tmp_path, "agent_needs_input")
+    agent_stop(tmp_path, "a1")
+    assert only_slot(tmp_path).state == SESSION_BUSY
+
+
+def test_状态事件清掉子agent等待记录(tmp_path):
+    handle({"hook_event_name": "Stop", "session_id": "s1"}, tmp_path, env={})
+    notify(tmp_path, "worker_permission_prompt")
+    handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1"}, tmp_path, env={})
+    notify(tmp_path, "permission_prompt")
+    agent_stop(tmp_path, "a1")
+    assert only_slot(tmp_path).state == SESSION_WAITING

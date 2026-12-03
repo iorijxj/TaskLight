@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import sqlite3
 import threading
@@ -198,5 +199,11 @@ class BalancePoller(threading.Thread):
             return BalanceError(f"HTTP {exc.code}", self._clock())
         except urllib.error.URLError as exc:
             return BalanceError(_scrub(f"网络不可达 {exc.reason}", tokens), self._clock())
+        except http.client.HTTPException as exc:
+            # IncompleteRead / BadStatusLine 不是 OSError，漏接会直接结束轮询线程
+            return BalanceError(f"响应不完整 {type(exc).__name__}", self._clock())
         except (LookupError, sqlite3.Error, OSError, ValueError) as exc:
             return BalanceError(_scrub(str(exc), tokens), self._clock())
+        except Exception as exc:  # noqa: BLE001 —— 网关和库都是外部的，线程不能死
+            message = f"{type(exc).__name__}: {exc}"
+            return BalanceError(_scrub(message, tokens), self._clock())

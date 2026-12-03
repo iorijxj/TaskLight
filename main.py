@@ -24,7 +24,6 @@ from tasklight.transcript import (
 from tasklight.tray import TrayIcon
 from tasklight.widget import BLINK_TICK_MS, TrafficLightWidget
 from tasklight.winproc import (
-    any_claude_alive,
     claim_single_instance,
     dpi_scale,
     enable_dpi_awareness,
@@ -168,7 +167,11 @@ class App:
 
     def _rename_session(self, session_id: str, name: str) -> None:
         """改名框的回调：落盘后立刻重绘，不等下一个 400ms tick。"""
-        self._names.set(session_id, name, time.time())
+        try:
+            self._names.set(session_id, name, time.time())
+        except OSError as exc:
+            messagebox.showerror("改名失败", f"names.json 写入失败，名字未保存：\n{exc}")
+            return
         self._refresh()
 
     def _prune_stale(self, now: float, slots) -> None:
@@ -181,8 +184,8 @@ class App:
         self._names.prune(now)
 
     def _drop_if_claude_gone(self, slots, now: float):
-        """崩溃兜底：按槽位记录的 claude_pid 清掉进程已不在的会话；一个 claude.exe
-        都不在了就清空槽位。
+        """崩溃兜底：按槽位记录的 claude_pid 清掉进程已不在的会话；没记 pid 的
+        旧槽位在整机一个 claude.exe 都没有时清掉。
 
         必须无条件做 —— 若只在「全空闲」时才查，会话在 busy 状态下被强杀
         就会永远停在红灯，而这正是该兜底要防的情况。扫进程约 11ms，按
@@ -193,9 +196,6 @@ class App:
         self._scan_at = now
         table = snapshot()
         alive, dead = partition_by_claude(slots, table)
-        if not any_claude_alive(table):
-            store.clear_all(store.DEFAULT_ROOT)
-            return []
         for slot in dead:
             store.drop_session(store.DEFAULT_ROOT, slot.session_id)
         return alive

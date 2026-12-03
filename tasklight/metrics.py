@@ -225,6 +225,7 @@ class Sources:
     gpu: Callable[[], GpuSample]
     cores: int
     clock: Callable[[], float] = time.monotonic
+    close: Callable[[], None] = lambda: None  # 采样线程退出时释放 PDH 等句柄
 
 
 def pick_link_mbps(stats: dict) -> float:
@@ -249,9 +250,22 @@ def default_sources() -> Sources:
     # PdhOpenQuery + 首次 Collect 在整机 CPU 99% 时实测要 32 秒。放进独立线程：
     # 没打开前磁盘/GPU 先给空结果，CPU/内存/网络和各行仪表盘不用陪着等。
     holder: dict[str, pdh.PdhQuery | None] = {}
+    lock = threading.Lock()
 
     def open_pdh() -> None:
-        holder["q"] = pdh.open_default()
+        query = pdh.open_default()
+        with lock:
+            if holder.get("closed"):
+                query and query.close()  # 打开得太慢，采样线程已经停了
+            else:
+                holder["q"] = query
+
+    def close() -> None:
+        with lock:
+            holder["closed"] = True
+            query = holder.pop("q", None)
+        if query is not None:
+            query.close()
 
     threading.Thread(target=open_pdh, name="pdh-open", daemon=True).start()
 
@@ -287,6 +301,7 @@ def default_sources() -> Sources:
         disks=disks,
         gpu=lambda: pdh.read_gpu(holder.get("q")),
         cores=psutil.cpu_count(logical=True) or 1,
+        close=close,
     )
 
 
@@ -323,6 +338,7 @@ class MetricsSampler(threading.Thread):
             except Exception:
                 log.exception("采样失败，下一轮重试")
             self._stop_event.wait(self._interval)
+        src.close()
 
     def _sample(self, src: Sources, prev, prev_net, prev_t):
         table = src.proc_table()

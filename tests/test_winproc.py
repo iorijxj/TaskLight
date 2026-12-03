@@ -155,3 +155,10 @@ def test_点在显示器上():
 
 def test_点不在任何显示器上():
     assert winproc.point_on_monitor(-9999, 0, _FakeMonitorUser32((0, 0, 1, 1), monitor=0)) is False
+
+
+def test_整机只有node时npm版会话按pid判存活():
+    """npm 安装的 Claude Code 整机没有 claude.exe：以前会每 2 秒把全部槽位清空。"""
+    t = table([ProcRow(11, 1, "node.exe")])
+    alive, dead = partition_by_claude([slot("a", 11), slot("old", 0)], t)
+    assert (ids(alive), ids(dead)) == (["a"], ["old"])

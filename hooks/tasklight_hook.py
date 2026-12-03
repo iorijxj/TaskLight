@@ -22,12 +22,16 @@ from tasklight.state import (  # noqa: E402
 WAITING_NOTIFICATIONS = frozenset(
     {"permission_prompt", "worker_permission_prompt", "agent_needs_input"}
 )
+# 子 agent 发起的等待：批准后写的是子 agent 自己的 transcript，主文件不动，
+# 面板侧的 transcript 兜底解不开，只能靠 SubagentStop 恢复（见 _maybe_end_agent_wait）
+AGENT_WAIT_NOTIFICATIONS = frozenset({"worker_permission_prompt", "agent_needs_input"})
 # Claude Code 内部的后台活动，用户不需要等它，不计入任何灯
 IGNORED_TASK_TYPES = frozenset({"dream", "auto_mode_scan"})
 # 只有这两类带 command，才能区分常驻服务与普通后台任务
 COMMAND_TASK_TYPES = frozenset({"shell", "monitor"})
-# `claude -p` / SDK 调用是脚本发起的一次性会话，没人盯着看，不该在面板上闪一下红灯
-SDK_ENTRYPOINT = "sdk-cli"
+# `claude -p`（sdk-cli）和 Agent SDK（sdk-ts / sdk-py）是脚本发起的一次性会话，
+# 没人盯着看，不该在面板上闪一下红灯
+SDK_ENTRYPOINT_PREFIX = "sdk-"
 STATE_EVENTS = {
     "SessionStart": SESSION_IDLE,
     "UserPromptSubmit": SESSION_BUSY,
@@ -41,7 +45,7 @@ STATE_EVENTS = {
 
 def handle(payload: dict, root: Path, env: Mapping[str, str] | None = None) -> None:
     env = os.environ if env is None else env
-    if env.get("CLAUDE_CODE_ENTRYPOINT") == SDK_ENTRYPOINT:
+    if env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith(SDK_ENTRYPOINT_PREFIX):
         return
     event = payload.get("hook_event_name")
     session_id = payload.get("session_id")
@@ -52,8 +56,9 @@ def handle(payload: dict, root: Path, env: Mapping[str, str] | None = None) -> N
     if event in STATE_EVENTS:
         _write_state(root, session_id, event, payload, pid)
     elif event == "Notification":
-        if payload.get("notification_type") in WAITING_NOTIFICATIONS:
-            store.write_slot(root, session_id, state=SESSION_WAITING, **pid)
+        kind = payload.get("notification_type")
+        if kind in WAITING_NOTIFICATIONS:
+            _write_waiting(root, session_id, kind, pid)
     elif event == "SubagentStop":
         _write_background_count(root, session_id, payload, pid)
     elif event == "SessionEnd":
@@ -70,7 +75,8 @@ def _claude_pid_fields(env: Mapping[str, str]) -> dict[str, int]:
 def _write_state(
     root: Path, session_id: str, event: str, payload: dict, pid: dict[str, int]
 ) -> None:
-    fields = {"state": STATE_EVENTS[event], **pid}
+    # 状态事件说明主会话已经往前走了，子 agent 等待的记录随之作废
+    fields = {"state": STATE_EVENTS[event], "wait_from": "", **pid}
     if payload.get("cwd"):
         fields["cwd"] = payload["cwd"]
     if "background_tasks" in payload:
@@ -88,7 +94,50 @@ def _write_background_count(
         return
     # 结束中的子 agent 仍把自己列为 running（实测），不排除就会多算一个
     exclude = payload.get("agent_id")
-    store.write_slot(root, session_id, **_running_counts(payload, exclude), **pid)
+    fields = {**_running_counts(payload, exclude), **pid}
+    fields.update(_maybe_end_agent_wait(root, session_id, payload, exclude))
+    store.write_slot(root, session_id, **fields)
+
+
+def _write_waiting(root: Path, session_id: str, kind: str, pid: dict[str, int]) -> None:
+    """wait_from 记进入等待前的主会话状态，空串表示主会话自己在等授权。
+    已经在等时不覆盖：主会话的等待优先，子 agent 连续等待记住最初的状态。"""
+    current = store.read_fields(root, session_id)
+    state = current.get("state") or SESSION_IDLE
+    if state == SESSION_WAITING:
+        wait_from = current.get("wait_from") or ""
+    else:
+        wait_from = state
+    if kind not in AGENT_WAIT_NOTIFICATIONS:
+        wait_from = ""
+    store.write_slot(root, session_id, state=SESSION_WAITING, wait_from=wait_from, **pid)
+
+
+def _maybe_end_agent_wait(
+    root: Path, session_id: str, payload: dict, exclude_id: str | None
+) -> dict[str, str]:
+    """子 agent 结束时恢复主会话状态 —— 但只在再没有别的 agent 在跑时：
+    通知不带是哪个 agent 在等（未实测到），宁可晚灭，不能早灭。"""
+    current = store.read_fields(root, session_id)
+    wait_from = current.get("wait_from")
+    if current.get("state") != SESSION_WAITING or not wait_from:
+        return {}
+    if _running_agents(payload, exclude_id):
+        return {}
+    return {"state": wait_from, "wait_from": ""}
+
+
+def _running_agents(payload: dict, exclude_id: str | None) -> int:
+    """仍在跑、可能在等授权的 agent 类任务数（shell / monitor 不会申请授权）。"""
+    count = 0
+    for task in payload.get("background_tasks") or []:
+        task = task or {}
+        if task.get("status", "running") != "running" or task.get("id") == exclude_id:
+            continue
+        kind = task.get("type") or "shell"
+        if kind not in COMMAND_TASK_TYPES and kind not in IGNORED_TASK_TYPES:
+            count += 1
+    return count
 
 
 def _running_counts(payload: dict, exclude_id: str | None = None) -> dict[str, int]:

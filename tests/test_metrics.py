@@ -232,3 +232,15 @@ def test_gpu_至多一项_网络为空():
     assert s.gpu.tops == (("gpu.exe", "20%"),)
     assert s.net.tops == ()
     assert _sys(gpu=GpuSample(0, None)).gpu.tops == ()
+
+
+def test_sampler_停止时关闭数据源():
+    """反复开关性能面板时，每次都会新开一个 PDH query；不关就一直泄漏句柄。"""
+    closed = []
+    src = _fake_sources()
+    src = Sources(**{**src.__dict__, "close": lambda: closed.append(True)})
+    s = MetricsSampler(src, interval=0.02)
+    s.start()
+    s.stop()
+    s.join(2)
+    assert closed == [True]

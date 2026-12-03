@@ -89,7 +89,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 - GPU 占用走 Windows 性能计数器，不显示显存；悬停榜单里 GPU 至多一项（PDH 只给出占用最高的那个进程）
 - `claude --resume` 是否沿用原 session_id 未验证；如果换了 id，自定义名不会跟过去
 - 会话标题读自 transcript 尾部 64KB，刚开的会话在 Claude 起好标题之前显示目录名
-- 后台 worker / 后台 agent 发出的「需要你确认」（`worker_permission_prompt`、`agent_needs_input`）在你处理之后，要等主会话 transcript 出现新的对话行（通常是该 agent 结束时的通知）或下一轮对话，红橙快闪才会解除
+- 后台 worker / 后台 agent 发出的「需要你确认」（`worker_permission_prompt`、`agent_needs_input`）在你处理之后，要等到该 agent 结束（且没有别的 agent 还在跑）、主会话 transcript 出现新的对话行，或下一轮对话，红橙快闪才会解除。通知里看不出是哪个 agent 在等，所以宁可晚灭也不早灭
 - `Interrupt` 事件在 Claude Code 2.1.335 上已确认存在；更早的版本未验证，如果安装后 hooks 整体失效，先确认版本
 
 ### 开销
@@ -149,7 +149,7 @@ scripts/measure_overhead.py  测量 TaskLight 自身 CPU / 内存
 ## 开发
 
 ```powershell
-python -m pytest -q                 # 597 项测试（另有 1 项集成测试默认跳过）
+python -m pytest -q                 # 612 项测试（另有 1 项集成测试默认跳过）
 python scripts/preview_widget.py    # 手动预览五种灯态
 python scripts/preview_widget.py --export-gauges   # 导出仪表盘与完整面板 PNG
 python scripts/preview_widget.py --export-hover    # 导出悬停浮窗示意图

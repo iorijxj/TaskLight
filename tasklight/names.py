@@ -39,11 +39,13 @@ class NameStore:
             if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"]
         }
 
-    def _save(self) -> None:
+    def _commit(self, entries: dict[str, dict]) -> None:
+        """先落盘成功再换内存：写盘失败时不能让界面显示一个重启就丢的名字。"""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_name(f"{NAMES_FILE}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(self._entries, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self._path)
+        self._entries = entries
 
     def all(self) -> dict[str, str]:
         return {sid: e["name"] for sid, e in self._entries.items()}
@@ -58,8 +60,7 @@ class NameStore:
         entries = {k: v for k, v in self._entries.items() if k != session_id}
         if cleaned:
             entries[session_id] = {"name": cleaned, "seen": now}
-        self._entries = entries
-        self._save()
+        self._commit(entries)
 
     def touch(self, session_ids, now: float) -> None:
         """刷新仍在运行的会话的 seen；只有真的变了才落盘。"""
@@ -71,8 +72,7 @@ class NameStore:
                 entries[sid] = {"name": entry["name"], "seen": now}
                 changed = True
         if changed:
-            self._entries = entries
-            self._save()
+            self._commit(entries)
 
     def prune(self, now: float) -> None:
         kept = {
@@ -80,8 +80,7 @@ class NameStore:
             if now - v["seen"] < PRUNE_AFTER_SECONDS
         }
         if len(kept) != len(self._entries):
-            self._entries = kept
-            self._save()
+            self._commit(kept)
 
 
 def _seen(value) -> float:

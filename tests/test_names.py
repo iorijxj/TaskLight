@@ -73,3 +73,18 @@ def test_seen_字段损坏时按当前未知处理而不崩溃(tmp_path):
         encoding="utf-8",
     )
     assert NameStore(tmp_path).all() == {"a": "好", "b": "坏"}
+
+
+def test_写盘失败时内存里也不改(tmp_path, monkeypatch):
+    names = NameStore(tmp_path)
+    names.set("s1", "旧", 0)
+
+    def boom(*_a):
+        raise PermissionError("被占用")
+
+    monkeypatch.setattr("tasklight.names.os.replace", boom)
+    try:
+        names.set("s1", "新", 0)
+    except PermissionError:
+        pass
+    assert names.get("s1") == "旧"

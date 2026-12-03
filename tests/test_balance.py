@@ -211,3 +211,25 @@ def test_字段类型不对时按缺失处理而不崩():
     assert snapshot.today_cost == 0.0 and snapshot.balance == 5
     snapshot = bal.parse_snapshot({"usage": {"today": [1, 2]}}, "p", at=1.0)
     assert snapshot.requests == 0
+
+
+def test_畸形响应不打死轮询线程(tmp_path):
+    """IncompleteRead 之类属于 http.client.HTTPException，不是 OSError；
+    以前会直接结束线程，铭牌永远停在最后一次的数据上。"""
+    import http.client
+
+    def fetch(_base, _token):
+        raise http.client.IncompleteRead(b"partial")
+
+    result = make_poller(current_db(tmp_path), fetch).poll_once()
+    assert isinstance(result, bal.BalanceError)
+    assert TOKEN not in result.message
+
+
+def test_意外异常也转成错误且不带凭证(tmp_path):
+    def fetch(_base, token):
+        raise RuntimeError(f"奇怪的错误 {token}")
+
+    result = make_poller(current_db(tmp_path), fetch).poll_once()
+    assert isinstance(result, bal.BalanceError)
+    assert TOKEN not in result.message

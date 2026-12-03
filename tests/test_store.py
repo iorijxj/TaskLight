@@ -99,12 +99,6 @@ def test_没有遗留目录时清理不报错(tmp_path):
     store.remove_legacy_marks(tmp_path)
 
 
-def test_清空全部(tmp_path):
-    store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
-    store.clear_all(tmp_path)
-    assert store.read_slots(tmp_path, now=time.time()) == []
-
-
 def test_损坏的槽位文件被跳过而不崩(tmp_path):
     store.write_slot(tmp_path, "good", state=SESSION_BUSY)
     (tmp_path / "sessions" / "broken.json").write_text("{ 不是 json", encoding="utf-8")
@@ -220,3 +214,19 @@ def test_非dict的槽位json不让读写崩溃(tmp_path):
 def test_非dict的窗口json返回None(tmp_path):
     (tmp_path / store.WINDOW_FILE).write_text("[1]", encoding="utf-8")
     assert store.load_window(tmp_path, SCREEN) is None
+
+
+def test_带pid的槽位不按四小时过期(tmp_path):
+    """常驻服务会话可以很久不触发 hook；进程是否还在由 claude_pid 判，不靠时间。"""
+    store.write_slot(tmp_path, "svc", state=SESSION_IDLE, svc_count=1, claude_pid=1234)
+    store.write_slot(tmp_path, "old", state=SESSION_IDLE)
+    later = time.time() + store.STALE_SECONDS + 60
+    assert [s.session_id for s in store.read_slots(tmp_path, later)] == ["svc"]
+    store.remove_stale_slots(tmp_path, later)
+    assert sorted(p.stem for p in (tmp_path / "sessions").glob("*.json")) == ["svc"]
+
+
+def test_字段坏掉的槽位只跳过它自己(tmp_path):
+    store.write_slot(tmp_path, "good", state=SESSION_IDLE)
+    store.write_slot(tmp_path, "bad", state=SESSION_IDLE, claude_pid="n/a")
+    assert [s.session_id for s in store.read_slots(tmp_path, time.time())] == ["good"]

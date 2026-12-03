@@ -12,6 +12,9 @@ from .state import SESSION_IDLE, Slot
 
 DEFAULT_ROOT = Path.home() / ".claude" / "tasklight"
 STALE_SECONDS = 4 * 3600
+# 记了 claude_pid 的槽位由进程存活判定清理，时间只兜 pid 被复用的极端情况：
+# 常驻服务会话可以几个小时不触发 hook，按 4 小时过期会让它的灯在最该亮时消失
+PID_STALE_SECONDS = 7 * 24 * 3600
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -107,10 +110,6 @@ def drop_session(root: Path, session_id: str) -> None:
     (_sessions_dir(root) / f"{sid}.json").unlink(missing_ok=True)
 
 
-def clear_all(root: Path) -> None:
-    _rmtree(_sessions_dir(root))
-
-
 def read_slots(root: Path, now: float) -> list[Slot]:
     directory = _sessions_dir(root)
     if not directory.is_dir():
@@ -120,23 +119,35 @@ def read_slots(root: Path, now: float) -> list[Slot]:
         data = _load_json(path)
         if not data:
             continue
-        updated_at = float(data.get("updated_at") or 0.0)
-        if now - updated_at > STALE_SECONDS:
-            continue
-        sid = data.get("session_id") or path.stem
-        slots.append(
-            Slot(
-                session_id=sid,
-                state=data.get("state") or SESSION_IDLE,
-                cwd=data.get("cwd") or "",
-                bg_count=int(data.get("bg_count") or 0),
-                updated_at=updated_at,
-                svc_count=int(data.get("svc_count") or 0),
-                claude_pid=int(data.get("claude_pid") or 0),
-                turn_at=float(data.get("turn_at") or 0.0),
-            )
-        )
+        try:
+            slot = _parse_slot(data, path.stem)
+        except (TypeError, ValueError):
+            continue  # 手改坏的槽位只跳过它自己，不能让整轮刷新失败
+        if now - slot.updated_at <= _stale_after(slot.claude_pid):
+            slots.append(slot)
     return slots
+
+
+def _stale_after(claude_pid) -> float:
+    return PID_STALE_SECONDS if claude_pid else STALE_SECONDS
+
+
+def _parse_slot(data: dict, stem: str) -> Slot:
+    return Slot(
+        session_id=data.get("session_id") or stem,
+        state=data.get("state") or SESSION_IDLE,
+        cwd=data.get("cwd") or "",
+        bg_count=int(data.get("bg_count") or 0),
+        updated_at=float(data.get("updated_at") or 0.0),
+        svc_count=int(data.get("svc_count") or 0),
+        claude_pid=int(data.get("claude_pid") or 0),
+        turn_at=float(data.get("turn_at") or 0.0),
+    )
+
+
+def read_fields(root: Path, session_id: str) -> dict:
+    """槽位原始字段；不存在或损坏返回空 dict。给 hook 做读-改-写用。"""
+    return _load_json(_sessions_dir(root) / f"{sanitize_id(session_id)}.json") or {}
 
 
 LEGACY_MARK_DIRS = ("agents", "tasks")
@@ -159,7 +170,7 @@ def remove_stale_slots(root: Path, now: float) -> None:
         data = _load_json(path)
         try:
             stamp = float((data or {}).get("updated_at") or path.stat().st_mtime)
-            if now - stamp > STALE_SECONDS:
+            if now - stamp > _stale_after((data or {}).get("claude_pid")):
                 path.unlink(missing_ok=True)
         except (OSError, TypeError, ValueError):
             continue

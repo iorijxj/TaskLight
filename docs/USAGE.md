@@ -379,7 +379,7 @@ Remove-Item -Recurse -ErrorAction SilentlyContinue $env:USERPROFILE\.claude\task
 [为什么常驻服务要单独一种灯](#为什么常驻服务要单独一种灯)），停掉那个服务、
 或等下一轮对话结束刷新即可回绿，不是故障。
 
-单橙一直不灭，说明最近一次 `Stop` / `SubagentStop` 给出的 `background_tasks` 里还有运行中的后台任务（后台 Bash、Monitor、后台 Agent 等；`dream` / `auto_mode_scan` 这类内部任务不算）。让 Claude 结束它们，或等下一轮对话结束刷新。会话结束（`SessionEnd`）、claude 进程消失，或槽位超过 4 小时没更新，都会清掉这一行。
+单橙一直不灭，说明最近一次 `Stop` / `SubagentStop` 给出的 `background_tasks` 里还有运行中的后台任务（后台 Bash、Monitor、后台 Agent 等；`dream` / `auto_mode_scan` 这类内部任务不算）。让 Claude 结束它们，或等下一轮对话结束刷新。会话结束（`SessionEnd`）或 claude 进程消失都会清掉这一行；没记录 claude 进程的旧槽位超过 4 小时没更新也会清掉（记录了进程的按进程存活判断，最长保留 7 天，免得常驻服务会话几个小时不交互就从面板上消失）。
 
 ### 双击 start.cmd 弹窗说「已在运行」
 
@@ -433,7 +433,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 
 **按 Esc 中断靠 `Interrupt` 事件。** 中断时 Claude Code 不发 `Stop`；`Interrupt` 把槽位置为空闲，同时面板会读 transcript 兜底：忙碌槽位的最后一条对话行是 `[Request interrupted by user…]` 且晚于槽位更新时间，就显示为空闲。
 
-**会话死活按 `claude_pid` 判。** hook 把环境变量 `CLAUDE_PID` 写进槽位，面板每 2 秒对照进程表：pid 不在、或进程名不是 `claude.exe` 的槽位直接删除。`claude -p` / SDK 会话（`CLAUDE_CODE_ENTRYPOINT=sdk-cli`）hook 直接跳过，不上面板。
+**会话死活按 `claude_pid` 判。** hook 把环境变量 `CLAUDE_PID` 写进槽位，面板每 2 秒对照进程表：pid 不在、或进程名不是 `claude.exe` / `node.exe`（npm 安装）的槽位直接删除。`claude -p` 与 Agent SDK 会话（`CLAUDE_CODE_ENTRYPOINT` 以 `sdk-` 开头，如 `sdk-cli` / `sdk-ts` / `sdk-py`）hook 直接跳过，不上面板。
 
 **透明用的是 Win32 分层窗口。** tkinter 的 Canvas 画 RGBA 图时，透明像素显示的是 Canvas 底色而不是桌面。改走 `UpdateLayeredWindow` 才能逐像素与桌面混合，让圆角和抗锯齿边缘正确过渡。
 
@@ -448,7 +448,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 - Windows Terminal / VS Code 标签页里手改的名字读不到；`claude --resume` 是否沿用原 session_id 未验证，换了 id 的话自定义名不会跟过去
 - 会话标题读自 transcript 尾部 64KB（尾部没有时每个会话全量扫描一次）；刚开的会话在 Claude 起好标题之前显示目录名
 - 升级前留下的槽位没有 `claude_pid`，这类槽位仍按「整机没有 claude.exe 才清空」处理，直到下一次 hook 写入
-- 后台 worker / 后台 agent 发出的「需要你确认」（`worker_permission_prompt`、`agent_needs_input`）在你处理之后，要等主会话 transcript 出现新的对话行（通常是该 agent 结束时的通知）或下一轮对话，红橙快闪才会解除
+- 后台 worker / 后台 agent 发出的「需要你确认」（`worker_permission_prompt`、`agent_needs_input`）在你处理之后，要等到该 agent 结束（且没有别的 agent 还在跑）、主会话 transcript 出现新的对话行，或下一轮对话，红橙快闪才会解除。通知里看不出是哪个 agent 在等，所以宁可晚灭也不早灭
 - `Interrupt` 事件在 Claude Code 2.1.335 上已确认存在；更早的版本未验证，如果安装后 hooks 整体失效，先确认版本
 
 ### 性能

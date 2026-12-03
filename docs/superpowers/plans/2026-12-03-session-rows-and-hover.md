@@ -121,3 +121,19 @@
   - 新增测试 9 项，全量 597 passed
   - 真机调用：`monitor_work_area(4084, 608)` = (2560, 0, 5120, 1440)
   - 重启后窗口回到副屏存档位置：实际 (5240, 428)，存档逻辑坐标 ×1.25 的预期为 (5240, 427.5)
+
+### 2026-12-03 分支整体审查（code-review high，main...feat/service-light）
+
+10 条发现，逐条对照代码核实后处理（均先写失败测试）。全量 612 passed：
+
+- [修] 余额轮询线程遇到 `http.client.HTTPException`（IncompleteRead 等）或其他意外异常时会退出，铭牌永久停在旧数据上 → 前者单独捕获；其余异常兜底转成 BalanceError（凭证已脱敏）
+- [修] npm 安装的 Claude Code 整机没有 claude.exe，旧逻辑每 2 秒清空全部槽位 → 「整机没有 claude.exe」只用来判断没记 pid 的旧槽位；main 不再调用 `clear_all`（函数已删）
+- [修] 常驻服务会话 4 小时不交互，就会从面板消失 → 记了 claude_pid 的槽位改为按进程存活判断，时间上限放宽到 7 天（只防 pid 被复用的极端情况）
+- [修] 子 agent 申请授权后，主会话停在 waiting 解不开 → hook 记录 `wait_from`（进入等待前的状态）；`SubagentStop` 且再没有别的 agent 在跑时恢复该状态；主会话自己的授权等待、以及任何状态事件都会清掉记录。通知里看不出是哪个 agent 在等，所以宁可晚灭也不早灭
+- [修] 槽位字段被写坏时，整轮刷新失败 → 只跳过坏掉的那一个槽位（既有问题）
+- [修] `MonitorFromPoint` / `GetMonitorInfoW` 补上 restype / argtypes（HMONITOR 为指针宽度）
+- [修] 采样线程停止时不关闭 PDH query，反复开关仪表盘会泄漏句柄 → `Sources.close`；PDH 打开慢于停止时，打开后立即关闭
+- [修] 改名写盘失败时，内存里的名字已改、重启后丢失，且用户看不到任何提示 → `NameStore` 先落盘再换内存；main 弹出「改名失败」
+- [修] Agent SDK 会话（sdk-ts / sdk-py）仍会上面板 → 改为按 `sdk-` 前缀过滤
+- [不修] CLAUDE_PID 的进程名在其他安装方式下可能不是 claude.exe / node.exe：CLAUDE_PID 是 Claude Code 进程自身的 pid，原生版本是 claude.exe，npm 版本是 node.exe，VS Code 扩展启动的也是同一个 CLI。属于推测，没有反例，暂不改；如果实测遇到，再放宽白名单
+- 附：全量测试偶尔出现 1 条 SyntaxWarning，来自测试文件里原本就有的 `"E:\p"` 无效转义，只在文件被重新编译时出现，与本次改动无关
