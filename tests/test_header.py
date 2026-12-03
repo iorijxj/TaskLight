@@ -16,9 +16,9 @@ def system(disk=None):
     )
 
 
-def test_内存文字按_10M_和_0_1G_量化():
-    assert header.mem_text(850 * MB) == "850M"
-    assert header.mem_text(854 * MB) == "850M"
+def test_内存文字统一按_0_1G_量化():
+    assert header.mem_text(850 * MB) == "0.8G"
+    assert header.mem_text(300 * MB) == "0.3G"
     assert header.mem_text(int(1.24 * GB)) == "1.2G"
     assert header.mem_text(1 * GB) == "1.0G"
 
@@ -30,7 +30,7 @@ def test_没有数据的行显示空表盘():
 
 def test_行视图量化百分比():
     view = header.row_view(ProjectLoad(4.4, 850 * MB))
-    assert (view.pct, view.text) == (4, "850M")
+    assert (view.pct, view.text) == (4, "0.8G")
 
 
 def test_快照还没出结果时五格全是空表盘():
@@ -45,7 +45,7 @@ def test_各格口径文字():
     assert cells["CPU"].gauge.text == "12%" and cells["CPU"].top == "python.exe"
     assert cells["磁盘 C:"].gauge.pct == 88 and cells["磁盘 C:"].gauge.text == "88%"
     assert cells["网络"].gauge.text == "12.5M" and cells["网络"].top == "—"
-    assert header.build_perf_view(snap).rows["e:/a"].text == "300M"
+    assert header.build_perf_view(snap).rows["e:/a"].text == "0.3G"
 
 
 def test_磁盘告警标志原样带到视图():

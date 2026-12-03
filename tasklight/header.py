@@ -13,7 +13,6 @@ from . import gauge, skin
 from .metrics import NO_TOP, Gauge, MetricsSnapshot, ProjectLoad
 
 GB = 1024 ** 3
-MB = 1024 ** 2
 
 # 版式全部按窗口宽度等比
 PAD_X_RATIO = 0.095      # 左右留白，避开四角螺丝（板子高，螺丝离边更远）
@@ -56,9 +55,7 @@ class PerfView:
 
 
 def mem_text(mem_bytes: int) -> str:
-    """<1GB 以 10M 为步长，否则以 0.1G 为步长：数值抖动不会触发重绘。"""
-    if mem_bytes < GB:
-        return f"{round(mem_bytes / MB / 10) * 10}M"
+    """统一以 0.1G 为步长：单位一致，数值抖动也不会触发重绘。"""
     return f"{mem_bytes / GB:.1f}G"
 
 
