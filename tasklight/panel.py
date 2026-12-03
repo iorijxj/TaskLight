@@ -1,6 +1,7 @@
 """多行「迷你红绿灯 + 项目名」合成一张 RGBA 大图，由 widget 一次贴到分层窗口。"""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -88,6 +89,35 @@ def panel_height(
     return total
 
 
+def _row_font(width: int):
+    font_size = max(MIN_FONT_SIZE, round(width * FONT_SIZE_RATIO))
+    return font_size, _load_font(font_size), max(1, round(font_size * STROKE_WIDTH_RATIO))
+
+
+def _text_x(width: int, with_gauges: bool) -> int:
+    """开了行仪表盘：最左是直径等于灯高的圆盘，灯和文字整体右移。"""
+    light_w, light_h = _light_size(width)
+    light_x = light_h + round(width * GAUGE_GAP_RATIO) if with_gauges else 0
+    return light_x + light_w + round(width * TEXT_GAP_RATIO)
+
+
+def panel_width(
+    rows: list[ProjectRow],
+    width: int,
+    config: Config | None = None,
+    with_gauges: bool = False,
+) -> int:
+    """名字完整显示所需的画布宽度。灯、字号仍按 width 缩放，只把画布向右
+    加宽到放得下最长的名字；名字都放得下时恰好等于 width。"""
+    names = [row.name for row in rows if row.name]
+    if not names:
+        return width
+    font_size, font, stroke_w = _row_font(width)
+    longest = max(font.getlength(name) for name in names)
+    pad = round(font_size * BACKPLATE_PAD_RATIO) if (config or Config()).text_backplate else 0
+    return max(width, _text_x(width, with_gauges) + math.ceil(longest) + stroke_w + pad)
+
+
 _truncate = skin.truncate
 
 KIND_GAUGE = "gauge"
@@ -112,10 +142,13 @@ def hit_regions(
     with_balance: bool = False,
     with_header: bool = False,
     header_cells: int = len(header.SYSTEM_LABELS),
+    *,
+    outer_width: int | None = None,
 ) -> tuple[HitRegion, ...]:
     """各悬停区域的矩形，竖向布局与 render_panel 完全同源：高度全部取自
     header_block_height / balance_block_height / row_height，列边界取自
-    header.column_span。排版常量改了这里自动跟着走，不会偏。"""
+    header.column_span。排版常量改了这里自动跟着走，不会偏。
+    outer_width 是长名字加宽后的画布宽度，只有项目行铺满它。"""
     regions: list[HitRegion] = []
     top = 0
     if with_header:
@@ -131,8 +164,9 @@ def hit_regions(
         regions.append(HitRegion(KIND_BALANCE, 0, (0, top, width, top + plate)))
         top += balance_block_height(width)
     row_h = row_height(width)
+    row_w = outer_width or width
     for i in range(max(1, count)):
-        regions.append(HitRegion(KIND_ROW, i, (0, top + i * row_h, width, top + (i + 1) * row_h)))
+        regions.append(HitRegion(KIND_ROW, i, (0, top + i * row_h, row_w, top + (i + 1) * row_h)))
     return tuple(regions)
 
 
@@ -152,7 +186,8 @@ def render_panel(
     show_gauges: bool = False,
 ) -> Image.Image:
     """从上到下：整机总览区 → 余额铭牌 → 项目行。各块都关时输出与加这些块之前
-    逐像素一致。show_* 与 perf 分开：开着但 perf 还没数据时画空表盘，而不是不画。"""
+    逐像素一致。show_* 与 perf 分开：开着但 perf 还没数据时画空表盘，而不是不画。
+    名字放不下时画布按 panel_width 加宽，总览区和铭牌仍按 width 画在左侧。"""
     perf = perf or PerfView(header.empty_cells())
     row_views = perf.rows if show_gauges else None
     rows_image = _render_rows(rows, lit, width, config or Config(), row_views)
@@ -160,7 +195,7 @@ def render_panel(
     top = header_h + (balance_block_height(width) if balance is not None else 0)
     if not top:
         return rows_image
-    image = Image.new("RGBA", (width, top + rows_image.height), (0, 0, 0, 1))
+    image = Image.new("RGBA", (rows_image.width, top + rows_image.height), (0, 0, 0, 1))
     image.paste(rows_image, (0, top))  # 无 mask 的 paste 原样拷贝含 alpha
     if show_header:
         image.alpha_composite(header.render_header(width, perf.cells), (0, 0))
@@ -178,16 +213,15 @@ def _render_rows(
 ) -> Image.Image:
     light_w, light_h = _light_size(width)
     row_h = row_height(width)
-    font_size = max(MIN_FONT_SIZE, round(width * FONT_SIZE_RATIO))
-    font = _load_font(font_size)
-    stroke_w = max(1, round(font_size * STROKE_WIDTH_RATIO))
+    font_size, font, stroke_w = _row_font(width)
+    with_gauges = gauges is not None
+    outer = panel_width(rows, width, config, with_gauges)
     # 底色 alpha 用 1 而非 0：WS_EX_LAYERED 命中测试按 alpha=0 直接穿透鼠标，
     # 全透明会让灯图右侧空白区域、缩放边缘条完全点不到；alpha=1 视觉上不可察觉。
-    image = Image.new("RGBA", (width, panel_height(len(rows), width)), (0, 0, 0, 1))
+    image = Image.new("RGBA", (outer, panel_height(len(rows), width)), (0, 0, 0, 1))
     draw = ImageDraw.Draw(image)
-    # 开了行仪表盘：最左是直径等于灯高的圆盘，灯和文字整体右移
-    light_x = light_h + round(width * GAUGE_GAP_RATIO) if gauges is not None else 0
-    text_x = light_x + light_w + round(width * TEXT_GAP_RATIO)
+    light_x = light_h + round(width * GAUGE_GAP_RATIO) if with_gauges else 0
+    text_x = _text_x(width, with_gauges)
     for index, row in enumerate(rows):
         top = index * row_h
         name = LIGHT_TO_FRAME[row.light] if lit[index] else assets.FRAME_DARK
@@ -203,7 +237,7 @@ def _render_rows(
             image.alpha_composite(disc, (0, top))
         if not row.name:
             continue
-        text = _truncate(draw, row.name, font, width - text_x - stroke_w)
+        text = row.name  # 画布已按 panel_width 加宽，不再截断
         text_y = top + light_h // 2
         if config.text_backplate:
             _draw_backplate(draw, text, font, font_size, text_x, text_y)

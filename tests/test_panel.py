@@ -331,3 +331,50 @@ def test_区域按坐标命中():
     hit = panel.region_at(regions, 100, row_top + 1)
     assert (hit.kind, hit.index) == (panel.KIND_ROW, 1)
     assert panel.region_at(regions, 100, panel.panel_height(2, 340, True, True)) is None
+
+
+# ---------- 长名字加宽画布 ----------
+
+LONG = ProjectRow("一个特别长的会话标题-用来测试完整显示-" * 3, Light.BUSY)
+
+
+def test_短名字不加宽():
+    assert panel.panel_width(rows_of(Light.IDLE), 340) == 340
+
+
+def test_长名字按全文宽度加宽且画布同宽():
+    from PIL import ImageDraw
+
+    width = panel.panel_width([LONG], 340)
+    assert width > 340
+    image = panel.render_panel([LONG], (True,), 340)
+    assert image.size == (width, panel.panel_height(1, 340))
+    font = panel._load_font(max(panel.MIN_FONT_SIZE, round(340 * panel.FONT_SIZE_RATIO)))
+    text_len = ImageDraw.Draw(image).textlength(LONG.name, font=font)
+    assert width >= panel._text_x(340, False) + text_len
+
+
+def test_长名字右侧真的画了字而不是省略号留白():
+    image = panel.render_panel([LONG], (True,), 340)
+    tail = image.crop((image.width - 40, 0, image.width, image.height))
+    assert max(tail.split()[3].getdata()) > 200
+
+
+def test_开行仪表盘或底板时需要更宽():
+    from tasklight.config import Config
+
+    plain = panel.panel_width([LONG], 340)
+    assert panel.panel_width([LONG], 340, with_gauges=True) > plain
+    assert panel.panel_width([LONG], 340, Config(text_backplate=True)) > plain
+
+
+def test_加宽后铭牌和总览区宽度不变_行区域铺满整宽():
+    image = panel.render_panel(
+        [LONG], (True,), 340, None, BASE_BALANCE, show_header=True
+    )
+    outer = panel.panel_width([LONG], 340)
+    assert image.width == outer
+    regions = panel.hit_regions(1, 340, True, True, outer_width=outer)
+    by_kind = {r.kind: r for r in regions}
+    assert by_kind[panel.KIND_BALANCE].rect[2] == 340
+    assert by_kind[panel.KIND_ROW].rect[2] == outer

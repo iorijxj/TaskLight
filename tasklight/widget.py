@@ -74,6 +74,9 @@ class TrafficLightWidget:
         self._balance: BalanceView | None = None
         self._perf: PerfView | None = None
         self._width = round(DEFAULT_WIDTH * scale)
+        # _width 是用户拖出来的缩放基准；名字放不下时窗口实际宽度 _outer_width
+        # 更大，多出来的部分向左扩展（右边缘不动）
+        self._outer_width = self._width
         self._drag: dict | None = None
         self._hwnd = 0
         self._tip = HoverTip(root, self._tip_content)
@@ -108,6 +111,11 @@ class TrafficLightWidget:
     def _height(self) -> int:
         return self._panel_height(self._width)
 
+    def _outer(self, width: int) -> int:
+        return panel.panel_width(
+            self._rows, width, self._config, self._config.show_row_gauges
+        )
+
     def _clamp_width(self, width: int) -> int:
         s = self._scale
         return max(round(MIN_WIDTH * s), min(round(MAX_WIDTH * s), width))
@@ -134,16 +142,20 @@ class TrafficLightWidget:
         return 0 <= px < self._root.winfo_screenwidth() and 0 <= py < self._root.winfo_screenheight()
 
     def _remember_geometry(self) -> None:
+        """存未加宽时的 x：重启时先按基准宽度摆放，名字到了再向左加宽，
+        存加宽后的 x 会让窗口每次重启都往左漂一截。"""
         s = self._scale
+        base_x = self._root.winfo_x() + self._outer_width - self._width
         store.save_window(
             store.DEFAULT_ROOT,
-            round(self._root.winfo_x() / s),
+            round(base_x / s),
             round(self._root.winfo_y() / s),
             round(self._width / s),
         )
 
     def _apply_geometry(self, x: int, y: int) -> None:
-        self._root.geometry(f"{self._width}x{self._height()}+{x}+{y}")
+        self._outer_width = self._outer(self._width)
+        self._root.geometry(f"{self._outer_width}x{self._height()}+{x}+{y}")
 
     def _bind_events(self) -> None:
         """刻意不绑右键：悬浮窗只负责看和拖，退出只能走托盘菜单，
@@ -161,7 +173,7 @@ class TrafficLightWidget:
     def _edge_at(self, x: int, y: int) -> str:
         edge = self._edge
         vertical = "n" if y < edge else "s" if y >= self._height() - edge else ""
-        horizontal = "w" if x < edge else "e" if x >= self._width - edge else ""
+        horizontal = "w" if x < edge else "e" if x >= self._outer_width - edge else ""
         return vertical + horizontal
 
     def _on_motion(self, event) -> None:
@@ -181,6 +193,7 @@ class TrafficLightWidget:
             self._width,
             self._active_balance() is not None,
             self._config.show_system_header,
+            outer_width=self._outer_width,
         )
         return panel.region_at(regions, x, y)
 
@@ -241,6 +254,7 @@ class TrafficLightWidget:
             "x": event.x_root,
             "y": event.y_root,
             "width": self._width,
+            "outer": self._outer_width,
             "win_x": self._root.winfo_x(),
             "win_y": self._root.winfo_y(),
             "win_h": self._height(),
@@ -279,7 +293,7 @@ class TrafficLightWidget:
         height = self._panel_height(width)
         x, y = self._drag["win_x"], self._drag["win_y"]
         if "w" in edge:
-            x = self._drag["win_x"] + self._drag["width"] - width
+            x = self._drag["win_x"] + self._drag["outer"] - self._outer(width)
         if "n" in edge:
             y = self._drag["win_y"] + self._drag["win_h"] - height
         return x, y
@@ -314,14 +328,18 @@ class TrafficLightWidget:
         self._tip.refresh()
 
     def _relayout(self) -> None:
-        self._apply_geometry(self._root.winfo_x(), self._root.winfo_y())
+        # 名字变长 / 变短时右边缘不动，窗口只向左伸缩
+        x = self._root.winfo_x() + self._outer_width - self._outer(self._width)
+        self._apply_geometry(x, self._root.winfo_y())
         self.tick_blink(force=True)
 
     def set_config(self, config: Config) -> None:
         shown = (self._active_balance() is not None, self._config.show_system_header)
         self._config = config
-        if shown != (self._active_balance() is not None, config.show_system_header):
-            self._relayout()  # 铭牌、总览区开关会改总高度
+        resized = shown != (self._active_balance() is not None, config.show_system_header)
+        # 铭牌、总览区开关会改总高度；行仪表盘、底板开关会改长名字所需的宽度
+        if resized or self._outer(self._width) != self._outer_width:
+            self._relayout()
             return
         self.tick_blink(force=True)
 

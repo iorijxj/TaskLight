@@ -198,3 +198,55 @@ def test_总览区内可拖动且底边按含总览区的总高度判定(widget)
     assert widget._edge_at(mid_x, panel.header_block_height(widget._width) // 2) == ""
     assert widget._edge_at(mid_x, total - 1) == "s"
     assert widget._edge_at(mid_x, total) == "s"
+
+
+# ---------- 长名字向左加宽 ----------
+
+LONG_NAME = "一个特别长的会话标题-用来测试完整显示-" * 3
+
+
+def _long_rows():
+    from tasklight.state import Light, ProjectRow
+
+    return [ProjectRow(LONG_NAME, Light.BUSY, key="s1")]
+
+
+def test_出现长名字时窗口向左加宽_右边缘不动(widget, monkeypatch):
+    sizes = []
+    monkeypatch.setattr(widget._root, "winfo_x", lambda: 1000)
+    monkeypatch.setattr(widget._root, "winfo_y", lambda: 50)
+    monkeypatch.setattr(widget._root, "geometry", lambda g: sizes.append(g))
+    right = 1000 + widget._width
+    widget.render(_long_rows())
+    w, rest = sizes[-1].split("x")
+    x = int(rest.split("+")[1])
+    assert int(w) > widget._width
+    assert x + int(w) == right
+
+
+def test_加宽后右边缘仍是缩放把手_行区域可命中(widget):
+    widget.render(_long_rows())
+    outer = widget._outer_width
+    assert outer > widget._width
+    mid_y = widget._height() // 2
+    assert widget._edge_at(outer - 1, mid_y) == "e"
+    assert widget._edge_at(widget._width, mid_y) == ""
+    row_y = widget._height() - EDGE - 2  # 默认开着总览区，中线可能落在总览区
+    assert widget._target_at(outer - EDGE - 2, row_y) == ("row", 0)
+
+
+def test_存档记录未加宽时的位置_重启不会往左漂(widget, monkeypatch):
+    widget.render(_long_rows())
+    saved = []
+    monkeypatch.setattr("tasklight.store.save_window", lambda _r, x, y, w: saved.append(x))
+    monkeypatch.setattr(widget._root, "winfo_x", lambda: 500)
+    widget._remember_geometry()
+    assert saved == [500 + widget._outer_width - widget._width]
+
+
+def test_加宽状态下西边缩放右边缘不动(widget, moves):
+    widget.render(_long_rows())
+    x0, outer0 = widget._root.winfo_x(), widget._outer_width
+    press(widget, 1, widget._height() // 2)
+    drag(widget, dx=-50)
+    assert moves[-1][0] + widget._outer(widget._width) == x0 + outer0
