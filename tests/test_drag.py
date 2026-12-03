@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tasklight.config import Config
 from tasklight.widget import EDGE, MAX_WIDTH, MIN_WIDTH
 
 
@@ -148,3 +149,52 @@ def test_松手才记住几何(widget, monkeypatch):
     assert saved == []
     widget._on_release(None)
     assert len(saved) == 1
+
+
+# ---------- 余额铭牌占高 ----------
+
+
+def test_铭牌打开后总高度包含铭牌(widget):
+    from tasklight import panel
+    from tasklight.balance_view import BalanceView
+
+    before = widget._height()
+    widget.render(widget._rows, BalanceView("x", 0.1, "green"))
+    assert widget._height() == before + panel.balance_block_height(widget._width)
+    # 新总高度的下边缘仍被识别成 s 边
+    assert widget._edge_at(widget._width // 2, widget._height() - 1) == "s"
+
+
+def test_设置里关掉铭牌立刻恢复高度(widget):
+    from dataclasses import replace
+
+    from tasklight.balance_view import BalanceView
+
+    before = widget._height()
+    widget.render(widget._rows, BalanceView("x", 0.1, "green"))
+    widget.set_config(replace(widget._config, show_balance=False))
+    assert widget._height() == before
+
+
+def test_view不变不重绘变了才重绘(widget, monkeypatch):
+    from tasklight.balance_view import BalanceView
+
+    paints = []
+    monkeypatch.setattr(widget, "_paint", lambda: paints.append(1))
+    widget.render(widget._rows, BalanceView("x", 0.1, "green"))
+    assert len(paints) == 1
+    widget.render(widget._rows, BalanceView("x", 0.1, "green"))
+    assert len(paints) == 1
+    widget.render(widget._rows, BalanceView("x", 0.1, "green", stale=True))
+    assert len(paints) == 2
+
+
+def test_总览区内可拖动且底边按含总览区的总高度判定(widget):
+    widget.set_config(Config(show_system_header=True))
+    from tasklight import panel
+    total = widget._height()
+    assert total >= panel.header_block_height(widget._width)
+    mid_x = widget._width // 2
+    assert widget._edge_at(mid_x, panel.header_block_height(widget._width) // 2) == ""
+    assert widget._edge_at(mid_x, total - 1) == "s"
+    assert widget._edge_at(mid_x, total) == "s"

@@ -1,4 +1,5 @@
 """闪烁引擎的纯逻辑测试：不起真窗口，替换掉绘制。tk_root / widget 见 conftest.py。"""
+from tasklight import panel
 from tasklight.config import Config
 from tasklight.state import Light, ProjectRow
 from tasklight.widget import lit_phase
@@ -111,8 +112,16 @@ def test_混合灯态下各行相位独立(widget, monkeypatch):
 
 
 def test_窗口高度随行数变化(widget):
+    widget.set_config(Config(show_system_header=False))  # 只验证行数的影响
     widget.render(rows(Light.BUSY))
     h1 = widget._height()
     widget.render(rows(Light.BUSY, Light.IDLE, Light.WAITING))
     # panel_height = 行数 × row_height，三行恰为一行的 3 倍
     assert widget._height() == 3 * h1
+
+
+def test_总览区计入窗口总高度且开关即时生效(widget):
+    widget.set_config(Config(show_system_header=False))
+    plain = widget._height()
+    widget.set_config(Config(show_system_header=True))
+    assert widget._height() == plain + panel.header_block_height(widget._width)

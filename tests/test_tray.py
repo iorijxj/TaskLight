@@ -105,3 +105,18 @@ def test_其余灯色仍是单色圆():
 
 def _rgb(hex_color):
     return tuple(int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
+
+
+def test_菜单含余额项且回调被触发():
+    calls = []
+    tray = TrayIcon(
+        on_toggle=lambda: None,
+        on_settings=lambda: None,
+        on_exit=lambda: None,
+        on_refresh_balance=lambda: calls.append("refresh"),
+        on_balance_details=lambda: calls.append("details"),
+    )
+    items = {item.text: item for item in tray._icon.menu.items if item.text}
+    items["立即刷新余额"](tray._icon)
+    items["今日明细…"](tray._icon)
+    assert calls == ["refresh", "details"]

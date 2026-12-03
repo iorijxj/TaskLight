@@ -100,3 +100,58 @@ def test_文字样式往返读写(tmp_path):
     c = cfg.Config(text_color="#222222", text_stroke_color="#eeeeee", text_backplate=True)
     cfg.save(tmp_path, c)
     assert cfg.load(tmp_path) == c
+
+
+def test_余额配置默认值():
+    c = cfg.Config()
+    assert c.show_balance is True
+    assert c.balance_daily_limit_usd == 300.0
+    assert c.balance_refresh_seconds == 30
+
+
+def test_余额每日上限坏值退回默认():
+    default = cfg.Config().balance_daily_limit_usd
+    for bad in (0, 0.001, -5, "很多", None, True, float("nan"), float("inf")):
+        assert cfg.from_dict({"balance_daily_limit_usd": bad}).balance_daily_limit_usd == default
+    assert cfg.from_dict({"balance_daily_limit_usd": 1000}).balance_daily_limit_usd == 1000.0
+    assert cfg.from_dict({"balance_daily_limit_usd": 0.01}).balance_daily_limit_usd == 0.01
+
+
+def test_余额刷新间隔低于下限被夹到5():
+    assert cfg.from_dict({"balance_refresh_seconds": 1}).balance_refresh_seconds == 5
+    assert cfg.from_dict({"balance_refresh_seconds": 60}).balance_refresh_seconds == 60
+
+
+def test_余额刷新间隔夹到上限3600():
+    assert cfg.from_dict({"balance_refresh_seconds": 10**9}).balance_refresh_seconds == 3600
+    assert cfg.from_dict({"balance_refresh_seconds": 3600}).balance_refresh_seconds == 3600
+
+
+def test_余额刷新间隔非数字退回默认():
+    default = cfg.Config().balance_refresh_seconds
+    for bad in ("快", None, True, [1]):
+        assert cfg.from_dict({"balance_refresh_seconds": bad}).balance_refresh_seconds == default
+
+
+def test_余额配置往返读写(tmp_path):
+    c = cfg.Config(show_balance=False, balance_daily_limit_usd=1000.0, balance_refresh_seconds=10)
+    cfg.save(tmp_path, c)
+    assert cfg.load(tmp_path) == c
+
+
+def test_仪表盘开关默认开启():
+    c = cfg.Config()
+    assert c.show_system_header is True and c.show_row_gauges is True
+
+
+def test_仪表盘开关读写与坏值():
+    off = cfg.from_dict({"show_system_header": False, "show_row_gauges": False})
+    assert off.show_system_header is False and off.show_row_gauges is False
+    assert cfg.from_dict({"show_system_header": None}).show_system_header is False
+    assert cfg.from_dict("bad") == cfg.Config()
+
+
+def test_仪表盘开关落盘后读回(tmp_path):
+    c = cfg.Config(show_system_header=False)
+    cfg.save(tmp_path, c)
+    assert cfg.load(tmp_path) == c

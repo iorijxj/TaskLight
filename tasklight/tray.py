@@ -52,10 +52,15 @@ class TrayIcon:
         on_toggle: Callable[[], None],
         on_settings: Callable[[], None],
         on_exit: Callable[[], None],
+        on_refresh_balance: Callable[[], None] = lambda: None,
+        on_balance_details: Callable[[], None] = lambda: None,
     ):
         menu = pystray.Menu(
             pystray.MenuItem("显示/隐藏悬浮窗", lambda _i, _item: on_toggle(), default=True),
             pystray.MenuItem("设置", lambda _i, _item: on_settings()),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("立即刷新余额", lambda _i, _item: on_refresh_balance()),
+            pystray.MenuItem("今日明细…", lambda _i, _item: on_balance_details()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出", lambda _i, _item: on_exit()),
         )

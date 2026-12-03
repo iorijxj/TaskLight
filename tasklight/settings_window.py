@@ -5,10 +5,38 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import colorchooser, ttk
 
-from .config import MAX_INTERVAL_MS, MIN_INTERVAL_MS, Config
+from .config import (
+    MAX_BALANCE_REFRESH_SECONDS,
+    MAX_INTERVAL_MS,
+    MIN_BALANCE_LIMIT_USD,
+    MIN_BALANCE_REFRESH_SECONDS,
+    MIN_INTERVAL_MS,
+    Config,
+)
 
 STEP_MS = 50
 PAD = 10
+MAX_LIMIT_USD = 1_000_000
+
+
+def parse_limit(text: str, fallback: float) -> float:
+    """输入框里敲到一半（空、负数、<0.01）不能当成有效值 —— 沿用上一个有效值。"""
+    try:
+        value = float(text)
+    except ValueError:
+        return fallback
+    ok = MIN_BALANCE_LIMIT_USD <= value <= MAX_LIMIT_USD
+    return value if ok else fallback
+
+
+def parse_refresh(text: str, fallback: int) -> int:
+    try:
+        value = int(float(text))
+    except (ValueError, OverflowError):  # inf / 1e400 转 int 会 OverflowError
+        return fallback
+    if value < MIN_BALANCE_REFRESH_SECONDS:
+        return fallback
+    return min(value, MAX_BALANCE_REFRESH_SECONDS)
 
 
 class SettingsWindow:
@@ -83,15 +111,54 @@ class SettingsWindow:
             row=12, column=0, columnspan=2, sticky="w", pady=2
         )
 
-        for var in (self._busy, self._background, self._service, self._backplate):
+        self._build_balance_group(frame, 13, config)
+        self._build_perf_group(frame, 18, config)
+
+        for var in (
+            self._busy, self._background, self._service, self._backplate,
+            self._show_balance, self._limit, self._refresh,
+            self._show_header, self._show_gauges,
+        ):
             var.trace_add("write", lambda *_: self._apply())
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=13, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
+        buttons.grid(row=21, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
         ttk.Button(buttons, text="恢复默认", command=self._reset).grid(row=0, column=0, padx=4)
         ttk.Button(buttons, text="关闭", command=self._close).grid(row=0, column=1)
 
         self._center_on_parent(window)
+
+    def _build_balance_group(self, frame: ttk.Frame, row: int, config: Config) -> None:
+        self._show_balance = tk.BooleanVar(value=config.show_balance)
+        self._limit = tk.StringVar(value=f"{config.balance_daily_limit_usd:g}")
+        self._refresh = tk.StringVar(value=str(config.balance_refresh_seconds))
+        ttk.Label(frame, text="余额", font=("Microsoft YaHei UI", 9, "bold")).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(PAD, 0)
+        )
+        ttk.Checkbutton(frame, text="显示余额铭牌", variable=self._show_balance).grid(
+            row=row + 1, column=0, columnspan=2, sticky="w", pady=2
+        )
+        for offset, label, var, low, high, step in (
+            (2, "每日上限 (USD)", self._limit, MIN_BALANCE_LIMIT_USD, MAX_LIMIT_USD, 10),
+            (3, "刷新间隔 (秒)", self._refresh, MIN_BALANCE_REFRESH_SECONDS, MAX_BALANCE_REFRESH_SECONDS, 5),
+        ):
+            ttk.Label(frame, text=f"{label}：").grid(row=row + offset, column=0, sticky="w")
+            ttk.Spinbox(
+                frame, textvariable=var, from_=low, to=high, increment=step, width=10
+            ).grid(row=row + offset, column=1, sticky="w", pady=2)
+
+    def _build_perf_group(self, frame: ttk.Frame, row: int, config: Config) -> None:
+        self._show_header = tk.BooleanVar(value=config.show_system_header)
+        self._show_gauges = tk.BooleanVar(value=config.show_row_gauges)
+        ttk.Label(frame, text="性能仪表盘", font=("Microsoft YaHei UI", 9, "bold")).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(PAD, 0)
+        )
+        ttk.Checkbutton(frame, text="显示整机总览", variable=self._show_header).grid(
+            row=row + 1, column=0, columnspan=2, sticky="w", pady=2
+        )
+        ttk.Checkbutton(frame, text="显示每行仪表盘", variable=self._show_gauges).grid(
+            row=row + 2, column=0, columnspan=2, sticky="w", pady=2
+        )
 
     def _add_slider(self, frame: ttk.Frame, row: int, label: str, var: tk.IntVar) -> None:
         ttk.Label(frame, text=f"{label}：").grid(row=row, column=0, sticky="w")
@@ -145,6 +212,15 @@ class SettingsWindow:
             text_color=self._text_color.get(),
             text_stroke_color=self._stroke_color.get(),
             text_backplate=bool(self._backplate.get()),
+            show_balance=bool(self._show_balance.get()),
+            balance_daily_limit_usd=parse_limit(
+                self._limit.get(), self._config.balance_daily_limit_usd
+            ),
+            balance_refresh_seconds=parse_refresh(
+                self._refresh.get(), self._config.balance_refresh_seconds
+            ),
+            show_system_header=bool(self._show_header.get()),
+            show_row_gauges=bool(self._show_gauges.get()),
         )
 
     def _apply(self) -> None:
@@ -162,6 +238,11 @@ class SettingsWindow:
         self._text_color.set(defaults.text_color)
         self._stroke_color.set(defaults.text_stroke_color)
         self._backplate.set(defaults.text_backplate)
+        self._show_balance.set(defaults.show_balance)
+        self._limit.set(f"{defaults.balance_daily_limit_usd:g}")
+        self._refresh.set(str(defaults.balance_refresh_seconds))
+        self._show_header.set(defaults.show_system_header)
+        self._show_gauges.set(defaults.show_row_gauges)
         for var, swatch in self._swatches:
             swatch.configure(background=var.get())
         self._apply()
