@@ -72,12 +72,20 @@ def read_current_provider(db_path: Path) -> tuple[str, str, str]:
     return name, base_url.rstrip("/"), token
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib 跟随重定向时会把 Authorization 原样带到新地址（跨域、降级 http 都照带），
+    一次跳转就能把 token 送给第三方。这里不跟随，3xx 直接以 HTTPError 抛出。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def fetch_usage(base_url: str, token: str) -> dict:
     request = urllib.request.Request(
         f"{base_url}/v1/usage", headers={"Authorization": f"Bearer {token}"}
     )
     # 网关常是内网或自建地址，走系统代理反而连不上
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     with opener.open(request, timeout=HTTP_TIMEOUT) as response:
         return json.loads(response.read())
 

@@ -233,3 +233,41 @@ def test_意外异常也转成错误且不带凭证(tmp_path):
     result = make_poller(current_db(tmp_path), fetch).poll_once()
     assert isinstance(result, bal.BalanceError)
     assert TOKEN not in result.message
+
+
+def test_网关重定向时不跟随也不把token带到别处():
+    import http.server
+    import threading
+
+    received = []
+
+    class Thief(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    thief = http.server.HTTPServer(("127.0.0.1", 0), Thief)
+
+    class Gateway(Thief):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{thief.server_port}/steal")
+            self.end_headers()
+
+    gateway = http.server.HTTPServer(("127.0.0.1", 0), Gateway)
+    for server in (thief, gateway):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            bal.fetch_usage(f"http://127.0.0.1:{gateway.server_port}", EXTRA)
+        assert exc.value.code == 302
+        assert received == []
+    finally:
+        for server in (thief, gateway):
+            server.shutdown()
+            server.server_close()
