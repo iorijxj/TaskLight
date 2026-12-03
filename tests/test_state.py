@@ -1,6 +1,9 @@
+from dataclasses import replace
+
 import pytest
 
 from tasklight.state import (
+    project_pids,
     Light,
     Slot,
     SESSION_BUSY,
@@ -12,18 +15,17 @@ from tasklight.state import (
     ProjectRow,
     group_rows,
     project_name,
+    resolve_name,
 )
 
 
-def slot(state=SESSION_IDLE, agents=0, tasks=0, bg=0, svc=0, cwd="E:\\proj"):
+def slot(state=SESSION_IDLE, bg=0, svc=0, cwd="E:\\proj", sid="s1"):
     return Slot(
-        session_id="s1",
+        session_id=sid,
         state=state,
         cwd=cwd,
         bg_count=bg,
         updated_at=0.0,
-        pending_agents=agents,
-        pending_tasks=tasks,
         svc_count=svc,
     )
 
@@ -32,20 +34,8 @@ def test_waiting_压过_busy():
     assert resolve([slot(SESSION_BUSY), slot(SESSION_WAITING)]) is Light.WAITING
 
 
-def test_busy_压过_未完成子agent():
-    assert resolve([slot(SESSION_IDLE, agents=3), slot(SESSION_BUSY)]) is Light.BUSY
-
-
 def test_busy_压过_后台任务():
     assert resolve([slot(SESSION_IDLE, bg=2), slot(SESSION_BUSY)]) is Light.BUSY
-
-
-def test_前台全停但有未完成子agent时为橙():
-    assert resolve([slot(SESSION_IDLE, agents=1)]) is Light.BACKGROUND
-
-
-def test_前台全停但有未完成task时为橙():
-    assert resolve([slot(SESSION_IDLE, tasks=1)]) is Light.BACKGROUND
 
 
 def test_前台全停但有后台命令时为橙():
@@ -153,6 +143,40 @@ def test_服务名只是子串时不误判(command):
     assert is_service_command(command) is False
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pip install uvicorn",
+        "npm install -D nodemon",
+        "uv add uvicorn fastapi",
+        "rm -rf node_modules/.vite && npx vite build",
+        "cd packages/vite && npm run build",
+        "npm run vite:build",
+        "cat vite.config.ts",
+        "tail -f /tmp/uvicorn.log",
+    ],
+)
+def test_程序名不在命令位置时不误判(command):
+    """包名、路径、脚本名里带服务名并不代表在执行它，只认命令位置上的程序名。"""
+    assert is_service_command(command) is False
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npx vite",
+        "npx vite --port 5173",
+        "python -m uvicorn app:app",
+        "uv run uvicorn app:app --reload",
+        "cd web && npm run dev",
+        "pnpm dev",
+        "uvicorn.exe app:app",
+    ],
+)
+def test_命令位置上的服务仍被认出(command):
+    assert is_service_command(command) is True
+
+
 def test_命令缺失或非字符串时不判为服务():
     """payload 里 command 缺失的情况没实测到，但认不出就退回普通后台任务最安全。"""
     for bad in (None, 123, ["uvicorn"]):
@@ -167,8 +191,8 @@ def test_其他会话的后台任务也算数():
     assert resolve([slot(SESSION_IDLE), slot(SESSION_IDLE, bg=1)]) is Light.BACKGROUND
 
 
-def test_后台总数合并三个来源():
-    assert slot(agents=2, tasks=1, bg=3).background_total == 6
+def test_后台总数只看后台计数():
+    assert slot(bg=3, svc=2).background_total == 3
 
 
 def test_摘要带最紧急状态与项目名():
@@ -198,13 +222,20 @@ def test_project_name_空值归入未知():
     assert project_name("E:\\") == "(未知)"
 
 
-def test_同目录多会话聚合成一行():
-    rows = group_rows([slot(SESSION_BUSY, cwd="E:\\a"), slot(SESSION_IDLE, cwd="E:\\a")])
-    assert rows == [ProjectRow(name="a", light=Light.BUSY)]
+def test_同项目两个会话产生两行():
+    rows = group_rows(
+        [slot(SESSION_BUSY, cwd="E:\\a", sid="s1"), slot(SESSION_IDLE, cwd="E:\\a", sid="s2")]
+    )
+    assert [(r.name, r.light, r.key) for r in rows] == [
+        ("a", Light.BUSY, "s1"),
+        ("a", Light.IDLE, "s2"),
+    ]
 
 
 def test_不同目录各自一行():
-    rows = group_rows([slot(SESSION_IDLE, cwd="E:\\a"), slot(SESSION_IDLE, cwd="E:\\b")])
+    rows = group_rows(
+        [slot(SESSION_IDLE, cwd="E:\\a", sid="s1"), slot(SESSION_IDLE, cwd="E:\\b", sid="s2")]
+    )
     assert [r.name for r in rows] == ["a", "b"]
 
 
@@ -221,38 +252,76 @@ def test_行按紧急度排序_等待确认最上():
 
 
 def test_同紧急度按名字排序():
-    rows = group_rows([slot(SESSION_BUSY, cwd="E:\\bbb"), slot(SESSION_BUSY, cwd="E:\\aaa")])
+    rows = group_rows(
+        [slot(SESSION_BUSY, cwd="E:\\bbb", sid="s1"), slot(SESSION_BUSY, cwd="E:\\aaa", sid="s2")]
+    )
     assert [r.name for r in rows] == ["aaa", "bbb"]
 
 
-def test_组内聚合含后台计数():
-    rows = group_rows([slot(SESSION_IDLE, agents=1, cwd="E:\\a")])
+def test_同名同紧急度按会话id排序_顺序稳定():
+    slots = [slot(SESSION_BUSY, cwd="E:\\a", sid=sid) for sid in ("s3", "s1", "s2")]
+    assert [r.key for r in group_rows(slots)] == ["s1", "s2", "s3"]
+    assert [r.key for r in group_rows(slots[::-1])] == ["s1", "s2", "s3"]
+
+
+def test_行自身带后台与服务计数():
+    rows = group_rows([slot(SESSION_IDLE, bg=2, svc=1, cwd="E:\\a")])
     assert rows[0].light is Light.BACKGROUND
+    assert (rows[0].bg_count, rows[0].svc_count, rows[0].cwd) == (2, 1, "E:\\a")
 
 
 def test_空cwd会话归入未知行():
     rows = group_rows([slot(SESSION_BUSY, cwd="")])
-    assert rows == [ProjectRow(name="(未知)", light=Light.BUSY)]
+    assert rows == [ProjectRow(name="(未知)", light=Light.BUSY, key="s1")]
 
 
 def test_无会话时输出绿灯占位行():
     assert group_rows([]) == [ProjectRow(name="", light=Light.IDLE)]
 
 
-def test_同名不同路径不合并():
+def test_同名不同路径各自一行():
     rows = group_rows(
-        [slot(SESSION_IDLE, cwd="E:\\work\\web"), slot(SESSION_IDLE, cwd="D:\\other\\web")]
+        [
+            slot(SESSION_IDLE, cwd="E:\\work\\web", sid="s1"),
+            slot(SESSION_IDLE, cwd="D:\\other\\web", sid="s2"),
+        ]
     )
-    assert len(rows) == 2
     assert [r.name for r in rows] == ["web", "web"]
 
 
-def test_同路径大小写与斜杠差异合并():
-    rows = group_rows(
-        [
-            slot(SESSION_IDLE, cwd="E:\\Github\\TaskLight"),
-            slot(SESSION_BUSY, cwd="e:/github/tasklight/"),
-        ]
-    )
-    assert len(rows) == 1
-    assert rows[0].light is Light.BUSY
+@pytest.mark.parametrize(
+    "custom, title, expected",
+    [
+        ("手改", "/rename 标题", "手改"),
+        ("", "/rename 或自动标题", "/rename 或自动标题"),
+        ("", "", "proj"),
+    ],
+)
+def test_行名优先级_自定义_标题_目录名(custom, title, expected):
+    assert resolve_name(custom, title, "E:\\proj") == expected
+
+
+def test_group_rows_按会话取标题与自定义名():
+    slots = [slot(sid="s1"), slot(sid="s2"), slot(sid="s3")]
+    rows = group_rows(slots, titles={"s1": "标题一", "s2": "标题二"}, customs={"s2": "手改二"})
+    by_key = {r.key: r for r in rows}
+    assert by_key["s1"].name == "标题一"
+    assert by_key["s2"].name == "手改二"
+    assert (by_key["s2"].title, by_key["s2"].custom) == ("标题二", "手改二")
+    assert by_key["s3"].name == "proj"
+
+
+def test_project_pids_按会话收集并跳过_pid_0():
+    a1 = replace(slot(SESSION_BUSY, cwd="E:\\a", sid="s1"), claude_pid=11)
+    a2 = replace(slot(SESSION_IDLE, cwd="E:\\a", sid="s2"), claude_pid=22)
+    unknown = slot(SESSION_IDLE, cwd="E:\\b", sid="s3")
+    assert project_pids([a1, a2, unknown]) == {"s1": [11], "s2": [22]}
+
+
+@pytest.mark.parametrize(
+    "command",
+    ['bash -c "npm run dev"', "sh -c 'uvicorn app:app'", "(cd web && npm run dev)"],
+)
+def test_引号或括号包起来的服务命令仍被认出(command):
+    # `bash -c "..."` / 子 shell 里起的 dev server 同样永不退出，引号和括号后面也是命令位置
+    assert is_service_command(command)

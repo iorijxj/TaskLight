@@ -166,3 +166,21 @@ def test_写入是原子的不残留临时文件(tmp_path):
     install(settings, tmp_path / "hooks" / "tasklight_hook.py")
     assert list(tmp_path.glob("*.tmp")) == []
     assert json.loads(settings.read_text(encoding="utf-8"))["hooks"]
+
+
+def test_挂上中断事件():
+    assert "Interrupt" in HOOK_ENTRIES
+
+
+def test_不再挂已废弃的事件():
+    for event in ("SubagentStart", "TaskCreated", "TaskCompleted"):
+        assert event not in HOOK_ENTRIES
+
+
+def test_通知matcher覆盖三类等待通知():
+    matcher = HOOK_ENTRIES["Notification"][0]["matcher"]
+    assert set(matcher.split("|")) == {
+        "permission_prompt",
+        "worker_permission_prompt",
+        "agent_needs_input",
+    }

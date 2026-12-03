@@ -113,3 +113,38 @@ POSIX 上 `rename` 不受读句柄影响，这是 Windows 特有语义 —— �
 - `Stop` 带 `stop_hook_active`、`permission_mode`、`effort`
 - 直接编辑 settings.json 的 hooks 会被 file watcher 自动拾取，**不需要**在 `/hooks` 里确认；但已在运行的会话可能要等下一轮才生效
 - `/hooks` 是只读的分层浏览器，需选中事件回车才能看到 handler 详情
+
+---
+
+# 2.1.335 复测（2026-12-03）
+
+**环境**：Windows 11 / Claude Code 2.1.335 / Python 3.13。
+**方式**：临时挂 `scripts/dump_payload.py` 到 12 个事件，在**交互式**会话里触发能自助触发的场景；`claude -p` 单独在临时目录跑一次。按 Esc、点拒绝、回答提问这三类需要人手操作的场景无法自助触发，改用读 `claude.exe` 内嵌 JS 的静态证据，结论中明确标注。验证完临时 hook 已摘除。
+
+## 实测结论
+
+| # | 场景 | 结论 | 依据 |
+|---|---|---|---|
+| S1 | 忙碌时按 Esc | **未实测**。代码里存在 `Interrupt` 事件，`user-cancel` 映射为 `{source:"user", reason:"stop", via:"terminal"}`，受开关 `tengu_jolly_tulip`（默认开）控制 | 静态 |
+| S2 | 拒绝授权 | **未实测**。代码中 `permission-stop` 映射为 `Interrupt{source:"system", reason:"permission_denied"}`。另外实测到：auto 模式下分类器拒绝会发 `PermissionDenied`（带 `tool_name`/`reason`），但这一轮**不中断**，Claude 继续干活 | 静态 + 实测 |
+| S3 | `AskUserQuestion` | **未实测**。代码中各类对话框都登记在同一张表里，权限类对话框的通知是 `{text:"Claude needs your permission"}`，没写类型时默认 `permission_prompt` —— 提问框大概率走这条路径 | 静态 |
+| S4 | Monitor | `background_tasks` 中 `type:"monitor"`、`status:"running"`，**带 `command`**，没有 persistent 标记（Monitor 最长 1 小时就会到期） | 实测 |
+| S5 | 后台 Agent | 以 `type:"subagent"` + `agent_type` 出现在 `background_tasks` 里，**没有 `command`**。**它自己的 `SubagentStop` 里仍然把自己列为 running** —— 用这份列表计数会把正在结束的那个 agent 也算进去 | 实测 |
+| S6 | 后台 Bash | `type` 现在是 **`"shell"`**（不再是内部名 `local_bash`），带 `id/status/description/command`，格式与 2.1.220 一致 | 实测 |
+| S7 | `claude -p` | hook 进程环境变量 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`、`CLAUDE_CODE_SESSION_ATTENDED=0`。**2.1.335 的 `-p` 会发 `Stop` 和 `SessionEnd`**（8 月时不发）；11 月残留的 busy 槽位是旧版本或被强杀留下的 | 实测 |
+| S8 | `TaskCreate` todo | 未实测。payload 构造代码带 `task_subject/task_description/teammate_name/team_name`，确认是 todo 列表事件 | 静态 |
+| S9 | `CLAUDE_PID` | hook 进程能读到，值就是该会话的 `claude.exe`（实测 pid 的子进程有 MCP server 和 bash）。hook 的直接父进程是每次新建的 shell，所以不能拿 `ppid` 当会话进程。VS Code 扩展会话未实测 | 实测 |
+
+`background_tasks` 里 `type` 的全集（静态，来自序列化函数）：`shell`、`monitor`、`subagent`，以及 `local_workflow`、`remote_agent`、`mcp_task`、`in_process_teammate`、`dream`、`monitor_ws`、`auto_mode_scan`（后几种映射后的名字未实测）。`post_turn_memory` 会被排除。
+
+Notification 的 `notification_type` 全集（静态）：`permission_prompt`、`idle_prompt`、`auth_success`、`elicitation_dialog`、`agent_needs_input`、`agent_completed`、`elicitation_url_dialog`、`worker_permission_prompt`、`push_notification`、`computer_use_enter/exit`、`quota_auto_resume_*`、`model_refusal_fallback`、`auth_storage_failure`、`plugin_notification`。权限提示通知在弹框 **6 秒后**才发，6 秒内处理掉就不发。
+
+## 对代码的影响（T2–T6 的决策）
+
+- **`Interrupt` → idle**：照计划挂上。因为没实测，**同时加 transcript 兜底**：busy 槽位如果 transcript 最后一条对话行是 `[Request interrupted by user…]`，并且时间晚于槽位更新时间，就显示为 idle（与授权后解除等待的判定对称）。真实数据中 Shanhai_Godot 槽位就是这种情况
+- **跳过 `sdk-cli`**：照做。虽然新版 `-p` 会发 `SessionEnd`，但没必要让脚本调用的一次性会话在面板上闪一下红灯
+- **后台任务按 `type` 分类**：`dream`、`auto_mode_scan` 不计入；`shell`/`monitor` 按命令区分常驻服务和普通后台；其余计为普通后台。**计数时排除 `id == agent_id` 的那一项**（S5 的自我计数问题）
+- **Monitor 没有 persistent 标记**：一律算后台（它最长 1 小时就到期，不会像 dev server 那样常亮）
+- **`worker_permission_prompt`、`agent_needs_input` 计为 waiting**；`AskUserQuestion` 由现有的 `permission_prompt` 覆盖（静态证据）
+- **去掉 agent 标记机制**：后台 Agent 已经出现在 `background_tasks` 里；前台子 Agent 运行期间主会话本来就是 busy。`SubagentStart` 不再挂，`SubagentStop` 只用来更新计数
+- **`claude_pid` 取自 `CLAUDE_PID`**，不需要沿父进程链往上找

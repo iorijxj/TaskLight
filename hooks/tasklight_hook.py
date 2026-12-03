@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -17,67 +18,99 @@ from tasklight.state import (  # noqa: E402
     is_service_command,
 )
 
-PERMISSION_PROMPT = "permission_prompt"
+# 这三类通知都表示「Claude 停在那儿等人」，对用户来说都是该亮红橙快闪的等待
+WAITING_NOTIFICATIONS = frozenset(
+    {"permission_prompt", "worker_permission_prompt", "agent_needs_input"}
+)
+# Claude Code 内部的后台活动，用户不需要等它，不计入任何灯
+IGNORED_TASK_TYPES = frozenset({"dream", "auto_mode_scan"})
+# 只有这两类带 command，才能区分常驻服务与普通后台任务
+COMMAND_TASK_TYPES = frozenset({"shell", "monitor"})
+# `claude -p` / SDK 调用是脚本发起的一次性会话，没人盯着看，不该在面板上闪一下红灯
+SDK_ENTRYPOINT = "sdk-cli"
 STATE_EVENTS = {
     "SessionStart": SESSION_IDLE,
     "UserPromptSubmit": SESSION_BUSY,
     "Stop": SESSION_IDLE,
     "StopFailure": SESSION_IDLE,
+    # 按 Esc / 拒绝授权不发 Stop，不处理的话槽位会卡在 busy 直到过期。
+    # 载荷未必带 background_tasks，没带就保留原计数（_write_state 已按此处理）。
+    "Interrupt": SESSION_IDLE,
 }
 
 
-def handle(payload: dict, root: Path) -> None:
+def handle(payload: dict, root: Path, env: Mapping[str, str] | None = None) -> None:
+    env = os.environ if env is None else env
+    if env.get("CLAUDE_CODE_ENTRYPOINT") == SDK_ENTRYPOINT:
+        return
     event = payload.get("hook_event_name")
     session_id = payload.get("session_id")
     if not event or not session_id:
         return
 
+    pid = _claude_pid_fields(env)
     if event in STATE_EVENTS:
-        _write_state(root, session_id, STATE_EVENTS[event], payload)
+        _write_state(root, session_id, event, payload, pid)
     elif event == "Notification":
-        if payload.get("notification_type") == PERMISSION_PROMPT:
-            store.write_slot(root, session_id, state=SESSION_WAITING)
-    elif event == "SubagentStart":
-        store.mark_add(root, "agents", session_id, payload.get("agent_id", "unknown"))
+        if payload.get("notification_type") in WAITING_NOTIFICATIONS:
+            store.write_slot(root, session_id, state=SESSION_WAITING, **pid)
     elif event == "SubagentStop":
-        store.mark_remove(root, "agents", session_id, payload.get("agent_id", "unknown"))
-        _write_background_count(root, session_id, payload)
-    elif event == "TaskCreated":
-        store.mark_add(root, "tasks", session_id, payload.get("task_id", "unknown"))
-    elif event == "TaskCompleted":
-        store.mark_remove(root, "tasks", session_id, payload.get("task_id", "unknown"))
+        _write_background_count(root, session_id, payload, pid)
     elif event == "SessionEnd":
         store.drop_session(root, session_id)
 
 
-def _write_state(root: Path, session_id: str, state: str, payload: dict) -> None:
-    fields = {"state": state}
+def _claude_pid_fields(env: Mapping[str, str]) -> dict[str, int]:
+    """CLAUDE_PID 就是该会话的 claude.exe（hook 的直接父进程是临时 shell，不能用 ppid）。
+    面板靠它判断会话进程是否还活着；环境变量来自外部，必须是纯数字才信。"""
+    raw = env.get("CLAUDE_PID", "")
+    return {"claude_pid": int(raw)} if raw.isascii() and raw.isdigit() else {}
+
+
+def _write_state(
+    root: Path, session_id: str, event: str, payload: dict, pid: dict[str, int]
+) -> None:
+    fields = {"state": STATE_EVENTS[event], **pid}
     if payload.get("cwd"):
         fields["cwd"] = payload["cwd"]
     if "background_tasks" in payload:
         fields.update(_running_counts(payload))
+    if event == "UserPromptSubmit":
+        # 每次写槽位 updated_at 都会刷新，回合起点单独记，给打断兜底当 since 用
+        fields["turn_at"] = time.time()
     store.write_slot(root, session_id, **fields)
 
 
-def _write_background_count(root: Path, session_id: str, payload: dict) -> None:
+def _write_background_count(
+    root: Path, session_id: str, payload: dict, pid: dict[str, int]
+) -> None:
     if "background_tasks" not in payload:
         return
-    store.write_slot(root, session_id, **_running_counts(payload))
+    # 结束中的子 agent 仍把自己列为 running（实测），不排除就会多算一个
+    exclude = payload.get("agent_id")
+    store.write_slot(root, session_id, **_running_counts(payload, exclude), **pid)
 
 
-def _running_counts(payload: dict) -> dict[str, int]:
+def _running_counts(payload: dict, exclude_id: str | None = None) -> dict[str, int]:
     """Stop / SubagentStop 的 payload 直接给出该会话的后台任务列表，无需扫进程推断。
 
-    运行中的任务按命令分成两类：手动起的常驻开发服务（`svc_count`）与真正
-    「等它跑完」的后台任务（`bg_count`）—— 前者永不自己退出，跟后者共用一盏
-    橙灯的话，橙灯就永远亮着，也就不再有提醒意义。缺少 status 字段的按运行中计。
+    按 `type` 分类：dream / auto_mode_scan 是内部任务，不计；shell / monitor 按命令
+    分成手动起的常驻开发服务（`svc_count`）与「等它跑完」的后台任务（`bg_count`）——
+    前者永不自己退出，跟后者共用一盏橙灯的话，橙灯就永远亮着，也就不再有提醒意义；
+    其余运行中的类型（subagent 等）都算后台任务。缺少 status 字段的按运行中计。
     """
     plain = services = 0
     for task in payload.get("background_tasks") or []:
         task = task or {}
         if task.get("status", "running") != "running":
             continue
-        if is_service_command(task.get("command")):
+        if task.get("type") in IGNORED_TASK_TYPES:
+            continue
+        if exclude_id is not None and task.get("id") == exclude_id:
+            continue
+        # 缺 type 的老格式载荷同样可能带 command，按 shell 处理
+        kind = task.get("type") or "shell"
+        if kind in COMMAND_TASK_TYPES and is_service_command(task.get("command")):
             services += 1
         else:
             plain += 1

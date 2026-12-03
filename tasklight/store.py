@@ -6,12 +6,12 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Callable
 
 from .state import SESSION_IDLE, Slot
 
 DEFAULT_ROOT = Path.home() / ".claude" / "tasklight"
 STALE_SECONDS = 4 * 3600
-MARK_KINDS = ("agents", "tasks")
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -62,8 +62,9 @@ def save_window(root: Path, x: int, y: int, width: int) -> None:
     os.replace(tmp, path)
 
 
-def load_window(root: Path, screen: tuple[int, int]) -> dict | None:
-    """读回上次的位置与宽度。落在屏幕外或数据不合法时返回 None，由调用方用默认值。"""
+def load_window(root: Path, on_screen: Callable[[int, int], bool]) -> dict | None:
+    """读回上次的位置与宽度。左上角不在任何显示器上（换了显示器、拔了副屏）或
+    数据不合法时返回 None，由调用方用默认值。"""
     data = _load_json(root / WINDOW_FILE)
     if not data:
         return None
@@ -71,8 +72,7 @@ def load_window(root: Path, screen: tuple[int, int]) -> dict | None:
         x, y, width = int(data["x"]), int(data["y"]), int(data["width"])
     except (KeyError, TypeError, ValueError):
         return None
-    screen_w, screen_h = screen
-    if not (0 <= x < screen_w and 0 <= y < screen_h):
+    if not on_screen(x, y):
         return None
     return {"x": x, "y": y, "width": width}
 
@@ -81,15 +81,13 @@ def _sessions_dir(root: Path) -> Path:
     return root / "sessions"
 
 
-def _mark_dir(root: Path, kind: str, session_id: str) -> Path:
-    return root / kind / sanitize_id(session_id)
-
-
 def _load_json(path: Path) -> dict | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
+    # 合法 JSON 但不是对象（如 `[1]`）：调用方都按 dict 用 .get，当损坏处理
+    return data if isinstance(data, dict) else None
 
 
 def write_slot(root: Path, session_id: str, **fields) -> None:
@@ -104,41 +102,13 @@ def write_slot(root: Path, session_id: str, **fields) -> None:
     _replace_retrying(tmp, path)
 
 
-def mark_add(root: Path, kind: str, session_id: str, item_id: str) -> None:
-    directory = _mark_dir(root, kind, session_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / sanitize_id(item_id)).touch()
-
-
-def mark_remove(root: Path, kind: str, session_id: str, item_id: str) -> None:
-    (_mark_dir(root, kind, session_id) / sanitize_id(item_id)).unlink(missing_ok=True)
-
-
 def drop_session(root: Path, session_id: str) -> None:
     sid = sanitize_id(session_id)
     (_sessions_dir(root) / f"{sid}.json").unlink(missing_ok=True)
-    for kind in MARK_KINDS:
-        _rmtree(_mark_dir(root, kind, sid))
 
 
 def clear_all(root: Path) -> None:
     _rmtree(_sessions_dir(root))
-    for kind in MARK_KINDS:
-        _rmtree(root / kind)
-
-
-def _count_marks(root: Path, kind: str, session_id: str, now: float) -> int:
-    directory = _mark_dir(root, kind, session_id)
-    if not directory.is_dir():
-        return 0
-    fresh = 0
-    for item in directory.iterdir():
-        try:
-            if now - item.stat().st_mtime <= STALE_SECONDS:
-                fresh += 1
-        except OSError:
-            continue
-    return fresh
 
 
 def read_slots(root: Path, now: float) -> list[Slot]:
@@ -161,32 +131,35 @@ def read_slots(root: Path, now: float) -> list[Slot]:
                 cwd=data.get("cwd") or "",
                 bg_count=int(data.get("bg_count") or 0),
                 updated_at=updated_at,
-                pending_agents=_count_marks(root, "agents", sid, now),
-                pending_tasks=_count_marks(root, "tasks", sid, now),
                 svc_count=int(data.get("svc_count") or 0),
+                claude_pid=int(data.get("claude_pid") or 0),
+                turn_at=float(data.get("turn_at") or 0.0),
             )
         )
     return slots
 
 
-def prune_orphans(root: Path, known_ids: set[str], now: float) -> None:
-    """槽位由调用方读一次传进来 —— 这里再读一遍等于每轮把槽位目录读两遍，
-    既费 I/O，又多开一次文件句柄去撞 hook 的 os.replace（见 _replace_retrying）。"""
-    for kind in MARK_KINDS:
-        base = root / kind
-        if not base.is_dir():
-            continue
-        for directory in base.iterdir():
-            if directory.name not in known_ids:
-                _rmtree(directory)
-                continue
-            _prune_stale_marks(directory, now)
+LEGACY_MARK_DIRS = ("agents", "tasks")
 
 
-def _prune_stale_marks(directory: Path, now: float) -> None:
-    for item in directory.iterdir():
+def remove_legacy_marks(root: Path) -> None:
+    """旧版用「一个 ID 一个空文件」记子 Agent / Todo，现已改为只看 background_tasks，
+    这些目录不再有人写，留着只会是垃圾。"""
+    for kind in LEGACY_MARK_DIRS:
+        _rmtree(root / kind)
+
+
+def remove_stale_slots(root: Path, now: float) -> None:
+    """read_slots 只是不读超过 STALE_SECONDS 的槽位，文件本身一直留着。
+    低频调用即可。损坏的文件按 mtime 判断，免得它们永远清不掉。"""
+    directory = _sessions_dir(root)
+    if not directory.is_dir():
+        return
+    for path in directory.glob("*.json"):
+        data = _load_json(path)
         try:
-            if now - item.stat().st_mtime > STALE_SECONDS:
-                item.unlink(missing_ok=True)
-        except OSError:
+            stamp = float((data or {}).get("updated_at") or path.stat().st_mtime)
+            if now - stamp > STALE_SECONDS:
+                path.unlink(missing_ok=True)
+        except (OSError, TypeError, ValueError):
             continue

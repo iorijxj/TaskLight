@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
+from typing import Mapping
 
 SESSION_IDLE = "idle"
 SESSION_BUSY = "busy"
@@ -35,29 +36,40 @@ LIGHT_LABELS = {
 # 右边界必须是命令真正结束的位置，光靠 `\b` 收不住：`vite build`、
 # `npm run dev-check`、`cat vite.config.ts` 都能骗过 `\b`，一次性任务被降级成
 # 「不用管我」的服务比漏判更糟。允许 `:` 收尾是因为 npm 用 `dev:mock` 这种
-# 命名空间写法表示 dev server 的变体。
-_ENDS = r"(?=[\s;|&:]|$)"
+# 命名空间写法表示 dev server 的变体。收尾的引号、右括号对应 `bash -c "npm run dev"`
+# 和子 shell `(cd web && npm run dev)`。
+_ENDS = r"""(?=[\s;|&:"')]|$)"""
 # 程序名还要容忍 Windows 装出来的 `uvicorn.exe`，但不能顺带把
 # `tail -f /tmp/uvicorn.log` 里的文件名也算进来。
-_PROG = r"(?=[\s;|&]|$|\.exe\b)"
+_PROG = r"""(?=[\s;|&"')]|$|\.exe\b)"""
+
+# 程序名只在「命令位置」匹配：行首或 `;`、`|`、`&`、引号、左括号之后（后两者覆盖
+# `bash -c "npm run dev"` 和子 shell）。否则
+# `pip install uvicorn`、`cd packages/vite && ...`、`npm run vite:build` 里的
+# 包名、路径、脚本名都会被当成在执行服务。
+_DIR = r"(?:[^\s;|&]*[/\\])?"  # 可带路径前缀，如 ./.venv/Scripts/uvicorn.exe
+_PY = r"(?:python3?|py)(?:\.exe)?"
+# 允许的启动器前缀：它们只是转手执行后面的程序
+_LAUNCHER = rf"(?:{_DIR}(?:npx|pnpm\s+exec|uv\s+run|{_PY}\s+-m)\s+)*"
+_CMD = rf"""(?:^|[;|&"'(])\s*{_LAUNCHER}{_DIR}"""
 
 SERVICE_PATTERNS = (
-    rf"\b(uvicorn|gunicorn|hypercorn|daphne|waitress-serve|nodemon){_PROG}",
-    rf"\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview){_ENDS}",
-    rf"\bnext\s+(dev|start){_ENDS}",
+    rf"{_CMD}(uvicorn|gunicorn|hypercorn|daphne|waitress-serve|nodemon){_PROG}",
+    rf"{_CMD}(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview){_ENDS}",
+    rf"{_CMD}next\s+(dev|start){_ENDS}",
     # vite 不带子命令就是起 dev server，带 build 却是跑完就退出的一次性任务
-    rf"\bvite{_ENDS}(?!\s+build)",
-    rf"\b(webpack-dev-server|webpack\s+serve|ng\s+serve){_ENDS}",
-    rf"\bflask\s+run{_ENDS}",
-    rf"\bmanage\.py\s+runserver{_ENDS}",
-    rf"\bstreamlit\s+run{_ENDS}",
-    rf"\bhttp\.server{_ENDS}",
-    rf"\brails\s+s(erver)?{_ENDS}",
-    rf"\bartisan\s+serve{_ENDS}",
-    rf"\bdotnet\s+watch{_ENDS}",
-    rf"\b(hugo\s+server|jekyll\s+serve|mkdocs\s+serve){_ENDS}",
+    rf"{_CMD}vite{_ENDS}(?!\s+build)",
+    rf"{_CMD}(webpack-dev-server|webpack\s+serve|ng\s+serve){_ENDS}",
+    rf"{_CMD}flask\s+run{_ENDS}",
+    rf"{_CMD}(?:{_PY}\s+)?manage\.py\s+runserver{_ENDS}",
+    rf"{_CMD}streamlit\s+run{_ENDS}",
+    rf"{_CMD}http\.server{_ENDS}",
+    rf"{_CMD}rails\s+s(erver)?{_ENDS}",
+    rf"{_CMD}artisan\s+serve{_ENDS}",
+    rf"{_CMD}dotnet\s+watch{_ENDS}",
+    rf"{_CMD}(hugo\s+server|jekyll\s+serve|mkdocs\s+serve){_ENDS}",
 )
-_SERVICE_RE = re.compile("|".join(SERVICE_PATTERNS), re.IGNORECASE)
+_SERVICE_RE = re.compile("|".join(SERVICE_PATTERNS), re.IGNORECASE | re.MULTILINE)
 
 
 def is_service_command(command) -> bool:
@@ -79,14 +91,16 @@ class Slot:
     cwd: str
     bg_count: int
     updated_at: float
-    pending_agents: int
-    pending_tasks: int
     svc_count: int = 0
+    claude_pid: int = 0
+    # 本轮对话起点（UserPromptSubmit 时写入）。updated_at 每次写槽位都会刷新，
+    # 打断兜底拿它当 since 会被后续的计数写入冲掉
+    turn_at: float = 0.0
 
     @property
     def background_total(self) -> int:
         """刻意不含 svc_count：两者要分成两种灯，混在一起就又只有一个橙灯了。"""
-        return self.bg_count + self.pending_agents + self.pending_tasks
+        return self.bg_count
 
 
 def resolve(slots: list[Slot]) -> Light:
@@ -126,8 +140,17 @@ _URGENCY = {
 
 @dataclass(frozen=True)
 class ProjectRow:
+    """一个会话一行。key 是 session_id，用来对上性能采样的 ProjectLoad。
+    cwd / title / custom / 计数只给悬停浮窗用，渲染只看 name 和 light。"""
+
     name: str
     light: Light
+    key: str = ""
+    cwd: str = ""
+    title: str = ""   # transcript 里的会话标题（custom-title 优先于 ai-title）
+    custom: str = ""  # TaskLight 里的自定义名
+    bg_count: int = 0
+    svc_count: int = 0
 
 
 def project_name(cwd: str) -> str:
@@ -139,18 +162,42 @@ def project_name(cwd: str) -> str:
     return name
 
 
-def group_rows(slots: list[Slot]) -> list[ProjectRow]:
-    """按 cwd 分组，组内取最紧急状态；无会话时给一行绿灯占位，保证窗口始终存在。"""
+def resolve_name(custom: str, title: str, cwd: str) -> str:
+    """显示名优先级：自定义名 > 会话标题（/rename 或 Claude 自动标题）> 目录名。"""
+    return custom or title or project_name(cwd)
+
+
+def project_pids(slots: list[Slot]) -> dict[str, list[int]]:
+    """{session_id: [claude_pid...]}，交给性能采样线程；claude_pid 未知（0）的跳过。"""
+    return {s.session_id: [s.claude_pid] for s in slots if s.claude_pid}
+
+
+def group_rows(
+    slots: list[Slot],
+    titles: Mapping[str, str] | None = None,
+    customs: Mapping[str, str] | None = None,
+) -> list[ProjectRow]:
+    """每个会话一行；无会话时给一行绿灯占位，保证窗口始终存在。
+
+    不再按项目合并：同一项目开两个会话，用户要分别知道哪个在等确认。
+    排序末位用 session_id，保证同名、同紧急度的行顺序稳定，不会来回跳。
+    """
     if not slots:
         return [ProjectRow(name="", light=Light.IDLE)]
-    # 分组键用归一化 cwd（大小写不敏感、统一斜杠），basename 只作显示名：
-    # 否则不同路径同名会被误并（E:\work\web 与 D:\other\web），
-    # Windows 下同一路径大小写/斜杠不同又会被误裂成两行。
-    groups: dict[str, list[Slot]] = {}
-    labels: dict[str, str] = {}
-    for s in slots:
-        key = s.cwd.replace("\\", "/").rstrip("/").lower()
-        groups.setdefault(key, []).append(s)
-        labels[key] = project_name(s.cwd)
-    rows = [ProjectRow(name=labels[key], light=resolve(group)) for key, group in groups.items()]
-    return sorted(rows, key=lambda r: (_URGENCY[r.light], r.name))
+    titles = titles or {}
+    customs = customs or {}
+    rows = [_session_row(s, titles.get(s.session_id, ""), customs.get(s.session_id, "")) for s in slots]
+    return sorted(rows, key=lambda r: (_URGENCY[r.light], r.name, r.key))
+
+
+def _session_row(slot: Slot, title: str, custom: str) -> ProjectRow:
+    return ProjectRow(
+        name=resolve_name(custom, title, slot.cwd),
+        light=resolve([slot]),
+        key=slot.session_id,
+        cwd=slot.cwd,
+        title=title,
+        custom=custom,
+        bg_count=slot.bg_count,
+        svc_count=slot.svc_count,
+    )

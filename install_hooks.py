@@ -22,12 +22,10 @@ HOOK_ENTRIES = {
     "UserPromptSubmit": [{}],
     "Stop": [{}],
     "StopFailure": [{}],
-    "SubagentStart": [{}],
+    "Interrupt": [{}],
     "SubagentStop": [{}],
-    "TaskCreated": [{}],
-    "TaskCompleted": [{}],
     "SessionEnd": [{}],
-    "Notification": [{"matcher": "permission_prompt"}],
+    "Notification": [{"matcher": "permission_prompt|worker_permission_prompt|agent_needs_input"}],
 }
 
 

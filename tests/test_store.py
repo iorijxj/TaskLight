@@ -47,68 +47,60 @@ def test_服务计数往返读写(tmp_path):
     assert store.read_slots(tmp_path, now=time.time())[0].svc_count == 2
 
 
+def test_claude_pid往返读写且缺省为零(tmp_path):
+    store.write_slot(tmp_path, "a", state=SESSION_BUSY, claude_pid=1234)
+    store.write_slot(tmp_path, "b", state=SESSION_BUSY)
+    pids = {s.session_id: s.claude_pid for s in store.read_slots(tmp_path, now=time.time())}
+    assert pids == {"a": 1234, "b": 0}
+
+
+def test_删除超时槽位文件而保留新鲜的(tmp_path):
+    store.write_slot(tmp_path, "old", state=SESSION_BUSY)
+    future = time.time() + store.STALE_SECONDS + 1
+    store.write_slot(tmp_path, "new", state=SESSION_BUSY)
+    # 把 new 的 updated_at 改到「未来之前」：直接以 future 为 now，old 过期而 new 刚写
+    import json as _json
+    path = tmp_path / "sessions" / "new.json"
+    data = _json.loads(path.read_text(encoding="utf-8"))
+    data["updated_at"] = future - 10
+    path.write_text(_json.dumps(data), encoding="utf-8")
+    store.remove_stale_slots(tmp_path, now=future)
+    assert sorted(p.stem for p in (tmp_path / "sessions").glob("*.json")) == ["new"]
+
+
+def test_没有槽位目录时清理陈旧槽位不报错(tmp_path):
+    store.remove_stale_slots(tmp_path, now=time.time())
+
+
 def test_陈旧槽位被丢弃(tmp_path):
     store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
     future = time.time() + store.STALE_SECONDS + 1
     assert store.read_slots(tmp_path, now=future) == []
 
 
-def test_标记增删反映在计数上(tmp_path):
+def test_删除会话只删槽位文件(tmp_path):
     store.write_slot(tmp_path, "sess-1", state=SESSION_IDLE)
-    store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
-    store.mark_add(tmp_path, "agents", "sess-1", "sub_2")
-    store.mark_add(tmp_path, "tasks", "sess-1", "task_1")
-    slot = store.read_slots(tmp_path, now=time.time())[0]
-    assert slot.pending_agents == 2
-    assert slot.pending_tasks == 1
-
-    store.mark_remove(tmp_path, "agents", "sess-1", "sub_1")
-    slot = store.read_slots(tmp_path, now=time.time())[0]
-    assert slot.pending_agents == 1
-
-
-def test_重复删除标记不报错(tmp_path):
-    store.mark_remove(tmp_path, "agents", "sess-1", "never_existed")
-
-
-def test_删除会话连带清掉标记(tmp_path):
-    store.write_slot(tmp_path, "sess-1", state=SESSION_IDLE)
-    store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
     store.drop_session(tmp_path, "sess-1")
     assert store.read_slots(tmp_path, now=time.time()) == []
-    assert not (tmp_path / "agents" / "sess-1").exists()
 
 
-def test_清理无主标记目录(tmp_path):
-    store.mark_add(tmp_path, "agents", "ghost", "sub_1")
-    store.prune_orphans(tmp_path, known_ids=set(), now=time.time())
-    assert not (tmp_path / "agents" / "ghost").exists()
+def test_清理遗留的标记目录(tmp_path):
+    for kind in ("agents", "tasks"):
+        (tmp_path / kind / "sess-1").mkdir(parents=True)
+        (tmp_path / kind / "sess-1" / "x").touch()
+    store.write_slot(tmp_path, "sess-1", state=SESSION_IDLE)
+    store.remove_legacy_marks(tmp_path)
+    assert not (tmp_path / "agents").exists()
+    assert not (tmp_path / "tasks").exists()
+    assert (tmp_path / "sessions" / "sess-1.json").exists()
 
 
-def test_清理超时标记文件(tmp_path):
-    store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
-    store.prune_orphans(
-        tmp_path, known_ids={"sess-1"}, now=time.time() + store.STALE_SECONDS + 1
-    )
-    assert not (tmp_path / "agents" / "sess-1" / "sub_1").exists()
-
-
-def test_清理时不再重复读槽位(tmp_path, monkeypatch):
-    """槽位由调用方读一次传进来。面板每 400ms 跑一轮，多读一遍既费 I/O，
-    又多开一次文件句柄去撞 hook 的 os.replace。"""
-    store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
-
-    def boom(*_a, **_k):
-        raise AssertionError("prune_orphans 不该自己读槽位")
-
-    monkeypatch.setattr(store, "read_slots", boom)
-    store.prune_orphans(tmp_path, known_ids={"sess-1"}, now=time.time())
-    assert (tmp_path / "agents" / "sess-1" / "sub_1").exists()
+def test_没有遗留目录时清理不报错(tmp_path):
+    store.remove_legacy_marks(tmp_path)
 
 
 def test_清空全部(tmp_path):
     store.write_slot(tmp_path, "sess-1", state=SESSION_BUSY)
-    store.mark_add(tmp_path, "agents", "sess-1", "sub_1")
     store.clear_all(tmp_path)
     assert store.read_slots(tmp_path, now=time.time()) == []
 
@@ -126,7 +118,9 @@ def test_槽位文件写的是合法json(tmp_path):
     assert json.loads(raw)["state"] == SESSION_BUSY
 
 
-SCREEN = (2048, 1152)
+def SCREEN(x, y):
+    """单块 2048x1152 的屏幕。"""
+    return 0 <= x < 2048 and 0 <= y < 1152
 
 
 def test_窗口几何往返(tmp_path):
@@ -152,6 +146,13 @@ def test_屏幕外的位置被拒绝(tmp_path):
     """换了显示器或改了分辨率后，旧位置可能落在屏幕外，得回退默认。"""
     store.save_window(tmp_path, 5000, 200, 420)
     assert store.load_window(tmp_path, SCREEN) is None
+
+
+def test_副屏上的位置被接受(tmp_path):
+    """主屏 x 0–2048，副屏在右边：以前只按主屏宽度校验，副屏位置每次重启都被丢掉。"""
+    store.save_window(tmp_path, 3267, 486, 340)
+    on_either = lambda x, y: SCREEN(x, y) or (2048 <= x < 4096 and 0 <= y < 1152)
+    assert store.load_window(tmp_path, on_either) == {"x": 3267, "y": 486, "width": 340}
 
 
 def test_负坐标被拒绝(tmp_path):
@@ -203,3 +204,19 @@ def test_替换始终失败时不残留临时文件(tmp_path, monkeypatch):
     except PermissionError:
         pass
     assert list((tmp_path / "sessions").glob("*.tmp")) == []
+
+
+def test_非dict的槽位json不让读写崩溃(tmp_path):
+    """文件内容是合法 JSON 但不是对象（如 `[1]`）时，.get 会抛 AttributeError 卡死面板。"""
+    directory = tmp_path / "sessions"
+    directory.mkdir()
+    (directory / "bad.json").write_text("[1]", encoding="utf-8")
+    assert store.read_slots(tmp_path, now=time.time()) == []
+    store.remove_stale_slots(tmp_path, now=time.time())
+    store.write_slot(tmp_path, "bad", state=SESSION_BUSY, cwd="E:\p")
+    assert store.read_slots(tmp_path, now=time.time())[0].state == SESSION_BUSY
+
+
+def test_非dict的窗口json返回None(tmp_path):
+    (tmp_path / store.WINDOW_FILE).write_text("[1]", encoding="utf-8")
+    assert store.load_window(tmp_path, SCREEN) is None
