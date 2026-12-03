@@ -11,6 +11,8 @@ Windows 桌面红绿灯，用余光就能知道 Claude Code 在忙什么。
 - [验证装好了](#验证装好了)
 - [日常操作](#日常操作)
 - [灯态规则](#灯态规则)
+- [性能仪表盘](#性能仪表盘)
+- [余额铭牌](#余额铭牌)
 - [设置](#设置)
 - [文件位置](#文件位置)
 - [故障排查](#故障排查)
@@ -28,7 +30,7 @@ Windows 桌面红绿灯，用余光就能知道 Claude Code 在忙什么。
 
 TaskLight 把这些状态变成桌面角落一盏灯。不用切窗口、不用盯屏幕，余光一扫就知道要不要回去。
 
-TaskLight 悬浮窗**每个项目一行**：迷你红绿灯 + 项目目录名，最紧急的项目排最上。同一个项目开了几个会话（不管是几个 CLI 窗口、还是 VS Code 扩展），会聚合成一行。
+TaskLight 悬浮窗**每个会话一行**：迷你红绿灯 + 会话名，最紧急的排最上。同一个项目开了几个会话（几个 CLI 窗口、还是 VS Code 扩展），就各占一行。
 
 ---
 
@@ -56,7 +58,7 @@ cd E:\Github\TaskLight
 python -m pip install -e .
 ```
 
-装的是 `pystray`（托盘图标）和 `Pillow`（图像处理）。**hook 侧一个第三方库都不用**，只有界面程序需要。
+装的是 `pystray`（托盘图标）、`Pillow`（图像处理）和 `psutil`（性能采样）。**hook 侧一个第三方库都不用**，只有界面程序需要。
 
 ### 第二步：装 hooks
 
@@ -64,7 +66,7 @@ python -m pip install -e .
 python install_hooks.py
 ```
 
-这一步会往 `~\.claude\settings.json` 里合并 10 个 hook 事件。它的行为：
+这一步会往 `~\.claude\settings.json` 里合并 8 个 hook 事件。它的行为：
 
 - **自动备份**到 `settings.json.bak`
 - **幂等**：重复运行不会产生重复条目
@@ -106,7 +108,8 @@ dir $env:USERPROFILE\.claude\tasklight\sessions
 | 灯上**左键拖动** | 移动位置 |
 | 拖**边缘或四角** | 等比缩放，宽度范围 180–960 像素 |
 | 托盘图标**左键** | 显示 / 隐藏悬浮窗 |
-| 托盘图标**右键 → 设置** | 调闪烁节奏与规则 |
+| 托盘图标**右键 → 设置** | 调闪烁节奏、仪表盘、余额 |
+| 托盘图标**右键 → 立即刷新余额 / 今日明细…** | 余额铭牌的手动刷新与详情 |
 | 托盘图标**右键 → 退出** | **唯一的退出入口** |
 
 几个刻意的设计：
@@ -160,21 +163,27 @@ streamlit / http.server / rails s / ng serve / dotnet watch / hugo server 等。
 `npm run build`、`vite build`、`npm run dev-check`、`cat vite.config.ts`、
 `tail -f /tmp/uvicorn.log` 都不会被误判成服务。
 
-### 每行怎么聚合，多行怎么排序
+### 每行怎么判色，多行怎么排序
 
-悬浮窗按**项目目录**分组，同一项目下的多个会话（比如两个 CLI 窗口 + 一个 VS Code 扩展）合并成一行，行内**按优先级取最紧急的那个**，不是按会话数：
+每个会话一行，行内灯色按下面的优先级取最紧急的那个（一个会话可以同时在干活又有后台任务）：
 
 ```
-任一会话在等你批准      → 红+橙
-否则任一会话在干活      → 红
-否则任一会话有后台活    → 橙
-否则任一会话有常驻服务  → 橙+绿
-否则                    → 绿
+在等你批准      → 红+橙
+否则在干活      → 红
+否则有后台活    → 橙
+否则有常驻服务  → 橙+绿
+否则            → 绿
 ```
 
-多行之间也按同样的紧急度排序，最紧急的项目排最上，紧急度相同再按项目名排序。没有任何活跃会话时，悬浮窗仍保留一行不带名字的绿灯占位，保证窗口始终可见。
+多行之间也按同样的紧急度排序，最紧急的排最上，紧急度相同再按名字、会话 id 排序（同名行的顺序因此稳定，不会来回跳）。没有任何活跃会话时，悬浮窗仍保留一行不带名字的绿灯占位，保证窗口始终可见。
 
-托盘图标颜色取**所有项目里最紧急的那个**；鼠标悬停能看到摘要，比如 `忙碌 · TaskLight、foo-service` —— 最多列 3 个项目名，更多的话会加一句「等 N 个项目」。
+### 行名、改名与悬停
+
+**每行的名字**按优先级取第一个有的：TaskLight 里的**自定义名** > 你用 `/rename` 设的会话标题 > Claude 自动起的会话标题 > 目录名。**双击某一行**弹出小输入框改自定义名（回车确定，Esc 或点别处取消，清空 = 恢复自动名）；自定义名存在 `~\.claude\tasklight\names.json`，30 天没见到该会话就自动清掉。Windows Terminal / VS Code 标签页里手改的名字 Claude Code 不记录，**读不到**，想要自定义名只能在这里改。
+
+**悬停看详情**：鼠标在总览圆盘、某一行、余额铭牌上停约 0.4 秒，弹出同风格浮窗 —— 总览格显示完整的占用最高进程和前 3 名；行显示完整名字、会话标题、项目完整路径、状态、后台任务 / 常驻服务数、CPU 与内存、会话 id 前 8 位；铭牌显示今日明细。移开、按下鼠标或拖动时立即消失。
+
+托盘图标颜色取**所有会话里最紧急的那个**；鼠标悬停能看到摘要，比如 `忙碌 · TaskLight、foo-service` —— 最多列 3 个行名，更多的话会加一句「等 N 个项目」。
 
 | 托盘图标 | 含义 |
 |---|---|
@@ -197,6 +206,56 @@ streamlit / http.server / rails s / ng serve / dotnet watch / hugo server 等。
 
 ---
 
+## 性能仪表盘
+
+用来回答「电脑为什么卡」，数据全在本机采样（后台线程每 2 秒一次，不写盘）。
+
+| 位置 | 圆环 | 中心 | 圆盘下面 |
+|---|---|---|---|
+| 总览 CPU | 整机 CPU 占用 | `NN%` | `CPU` / 占用最高的进程 |
+| 总览 内存 | 物理内存占用 | `NN%` | `内存` / 工作集最大的进程 |
+| 总览 磁盘 | 最忙那块物理盘的活动时间 | 活动 `NN%` | `磁盘 C:` / IO 速率最高的进程 |
+| 总览 网络 | 上下行合计 ÷ 已连接网卡的链路速率 | `X.XM`（MB/s） | `网络` / `—` |
+| 总览 GPU | 最忙的 GPU 引擎占用 | `NN%` | `GPU` / 占用最高的进程 |
+| 会话行 | 该会话进程树的 CPU，**按整机折算** | 进程树内存（`850M` / `1.2G`） | — |
+
+颜色：<50% 绿、50–80% 橙、≥80% 红。**磁盘例外**：红色要求「活动时间 ≥80% **且**平均排队长度 ≥1」。实测 NVMe 的 C: 活动时间常年 88% 左右，但吞吐只有约 20 MB/s、排队长度约 0.03，其实近乎空载，只看活动时间会一直误报；所以圆环照常显示活动时间（和任务管理器对得上），只有真有 IO 在排队才变红。
+
+网络这一格没有进程名：psutil 在 Windows 上取不到按进程的网络流量，宁可写 `—` 也不瞎猜。
+
+没有数据时（刚启动约 6 秒冷启动、会话行的 `claude_pid` 未知或已不在进程表）显示空表盘和 `—`。
+
+### 已知限制
+
+- 会话行的进程树从槽位的 `claude_pid` 往下数。用 `start` 之类脱离父子关系起的进程算不进该会话
+- VS Code 扩展会话的 hook 里是否有 `CLAUDE_PID` 未实测；拿不到的话那行显示空表盘
+- CPU% 按整机折算，所以一个跑满单核的进程在 24 线程机器上只显示约 4%；好处是各行相加能和总览 CPU 对得上
+- GPU 占用走 Windows 性能计数器，不显示显存；悬停榜单里 GPU 至多一项（PDH 只给出占用最高的那个进程）
+
+### 开销
+
+采样线程只在任一仪表盘开关打开时才运行。实测：
+
+```powershell
+python main.py                                  # 先启动 TaskLight
+python scripts/measure_overhead.py 300          # 采样 300 秒，输出 CPU 与内存
+```
+
+CPU 平均（按整机折算）：0.63%，峰值 3.63%；内存工作集：平均 90 MB，峰值 102 MB（2026-12-03 实测 5 分钟，期间整机 CPU 多在 90% 以上）。
+
+## 余额铭牌
+
+从 CC-Switch 移植的余额条，显示在总览区下面、项目行上面：`$283.32 · 今日 $157.23/$1000.00 · 16%` 加一条 LED 进度条。
+
+- **数据来源**：只读打开 `~\.cc-switch\cc-switch.db`，取当前选中的 Claude 渠道的网关地址和 token，请求 `{网关}/v1/usage`（不走系统代理）。在 CC-Switch 里切换渠道后自动跟着变
+- **颜色**：今日花费 ÷ 每日上限，<80% 绿、80%–100% 橙、≥100% 红；数据超过 180 秒没更新整体变暗；出错时第一行显示原因、进度条清空
+- **托盘菜单**：「立即刷新余额」、「今日明细…」（渠道、余额、今日花费、请求数、tokens、速率、更新时间）
+- **设置**：显示余额铭牌、每日上限（USD，默认 300）、刷新间隔（秒，默认 30，最低 5）
+- **多把 key**：额外的 key 存在 `~\.claude\tasklight\balance_keys.json`，**里面是明文 key，不要外传、不要提交到 git**。首次启动会从旧余额条的 `~\.cc-switch-widget\config.json` 迁移一次（旧文件不改不删）
+- **旧余额条回退**：旧程序已停用，开机启动项被移到备份目录。要恢复就把 `D:\Program Files\CC-Switch\balance-widget\disabled-startup\CC-Switch 余额条.lnk` 移回 `shell:startup`
+
+---
+
 ## 设置
 
 托盘右键 → **设置**。改动**即时生效并自动保存**，没有"保存"按钮。这里的设置是全局的，会同时作用到悬浮窗里的每一行——每行按自己的灯色独立判断要不要闪，节奏相同的行会同步闪烁。
@@ -209,9 +268,14 @@ streamlit / http.server / rails s / ng serve / dotnet watch / hugo server 等。
 | 常规间隔 | 100–3000ms | 忙碌和后台的闪烁节奏 |
 | 等待确认间隔 | 100–3000ms | 红+橙齐闪的节奏 |
 | 常驻服务间隔 | 100–3000ms | 橙+绿齐闪的节奏，默认 1200ms（比常规慢，不抢注意力） |
-| 文字颜色 | 色盘任选 | 项目名的字色，默认白 |
-| 描边颜色 | 色盘任选 | 项目名的描边色，默认黑；和字色反着配保证任意壁纸可读 |
-| 文字加半透明底板 | 开 / 关 | 在项目名后面垫一条半透明深色圆角条，浅色壁纸下最稳 |
+| 文字颜色 | 色盘任选 | 行名的字色，默认白 |
+| 描边颜色 | 色盘任选 | 行名的描边色，默认黑；和字色反着配保证任意壁纸可读 |
+| 文字加半透明底板 | 开 / 关 | 在行名后面垫一条半透明深色圆角条，浅色壁纸下最稳 |
+| 显示整机总览 | 开 / 关 | 顶部五个圆盘；两个仪表盘开关都关时才停掉采样线程 |
+| 显示每行仪表盘 | 开 / 关 | 每个会话行最左边的 CPU / 内存圆盘 |
+| 显示余额铭牌 | 开 / 关 | 关掉后停止轮询 |
+| 每日上限 (USD) | 0.01 起 | 铭牌百分比和颜色的分母，默认 300 |
+| 刷新间隔 (秒) | 5 起 | 余额轮询间隔，默认 30 |
 
 「恢复默认」按钮会重置以上全部设置项。
 
@@ -229,14 +293,13 @@ streamlit / http.server / rails s / ng serve / dotnet watch / hugo server 等。
 
 ```
 ~\.claude\tasklight\
-├── config.json              闪烁设置（改过设置后才有）
+├── config.json              闪烁、余额、仪表盘设置（改过设置后才有）
+├── balance_keys.json        额外的余额 key（明文，不要外传）
 ├── window.json              悬浮窗位置与尺寸（拖动或缩放后才有）
-├── sessions\<session_id>.json        每个会话的状态快照
-├── agents\<session_id>\<agent_id>    未完成的子 Agent（派过子 Agent 后才有）
-└── tasks\<session_id>\<task_id>      未完成的 Task（用过 TaskCreate 后才有）
+└── sessions\<session_id>.json        每个会话的状态快照（含 claude_pid）
 ```
 
-**这些文件和目录都是按需创建的** —— 没用到对应功能就不存在，属正常现象。比如从没用过 `TaskCreate`，`tasks\` 目录就不会出现。
+**这些文件和目录都是按需创建的** —— 没用到对应功能就不存在，属正常现象。旧版本留下的 `agents\`、`tasks\` 目录已不再使用，TaskLight 运行时会自动清掉。
 
 都可以随时删除，程序会在需要时重建。删 `config.json` 等于恢复默认设置，删 `window.json` 等于让窗口回到默认位置。
 
@@ -316,14 +379,7 @@ Remove-Item -Recurse -ErrorAction SilentlyContinue $env:USERPROFILE\.claude\task
 [为什么常驻服务要单独一种灯](#为什么常驻服务要单独一种灯)），停掉那个服务、
 或等下一轮对话结束刷新即可回绿，不是故障。
 
-单橙一直不灭，可能是某个子 Agent 的结束事件漏触发了，残留了标记文件。有两道兜底：会话结束（`SessionEnd`）时清理，或标记文件超过 4 小时自动失效。
-
-想立刻清掉（这两个目录可能只存在其中一个，`-ErrorAction SilentlyContinue` 用来忽略不存在的那个）：
-
-```powershell
-Remove-Item -Recurse -ErrorAction SilentlyContinue `
-  $env:USERPROFILE\.claude\tasklight\agents, $env:USERPROFILE\.claude\tasklight\tasks
-```
+单橙一直不灭，说明最近一次 `Stop` / `SubagentStop` 给出的 `background_tasks` 里还有运行中的后台任务（后台 Bash、Monitor、后台 Agent 等；`dream` / `auto_mode_scan` 这类内部任务不算）。让 Claude 结束它们，或等下一轮对话结束刷新。会话结束（`SessionEnd`）、claude 进程消失，或槽位超过 4 小时没更新，都会清掉这一行。
 
 ### 双击 start.cmd 弹窗说「已在运行」
 
@@ -363,27 +419,37 @@ Remove-Item -Recurse $env:USERPROFILE\.claude\tasklight
 ```
 Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.json
                                       │
-                                      ▼  每 400ms 读取，按项目目录分组
-                        悬浮窗（每项目一行）+ 托盘图标（取全局最紧急）
+                                      ▼  每 400ms 读取，每个会话一行
+                        悬浮窗（每会话一行）+ 托盘图标（取全局最紧急）
 ```
 
 ### 为什么这么设计
 
-**全部用低频 hook。** 挂的 10 个事件（`SessionStart` / `UserPromptSubmit` / `Stop` / `Notification` / `SubagentStart|Stop` / `TaskCreated|Completed` / `SessionEnd` / `StopFailure`）都是每轮对话触发一次的。刻意不用 `PreToolUse` / `PostToolUse` —— Windows 上每次 hook 都要冷启动一个 Python 进程（约 100ms），挂在高频事件上会实打实拖慢 Claude Code。
+**全部用低频 hook。** 挂的 8 个事件（`SessionStart` / `UserPromptSubmit` / `Stop` / `StopFailure` / `Interrupt` / `Notification` / `SubagentStop` / `SessionEnd`）都是每轮对话触发一次的。刻意不用 `PreToolUse` / `PostToolUse` —— Windows 上每次 hook 都要冷启动一个 Python 进程（约 100ms），挂在高频事件上会实打实拖慢 Claude Code。
 
-**后台任务不靠推断。** `Stop` 事件的 payload 里直接带 `background_tasks` 列表（含每个任务的运行状态和命令行），这是 Claude Code 给出的事实，不需要去扫进程树猜。运行中的任务再按命令文本分成「常驻开发服务」和「真后台任务」两类计数，前者单独给橙+绿。
+**后台任务不靠推断。** `Stop` 事件的 payload 里直接带 `background_tasks` 列表（含每个任务的运行状态和命令行），这是 Claude Code 给出的事实，不需要去扫进程树猜。运行中的任务按 `type` 分类：`dream` / `auto_mode_scan` 不计；`shell` / `monitor` 再按命令文本分成「常驻开发服务」和「真后台任务」两类计数，前者单独给橙+绿；其余类型（`subagent` 等）算真后台任务。
 
-**子 Agent 计数用「一个 ID 一个空文件」。** 并行派多个 Agent 时 `SubagentStart` 会并发触发，如果读-改-写同一个 JSON 必然丢更新；改成一个 Agent 一个空文件，天然无竞争、不需要加锁。
+**子 Agent 不再单独计数。** 后台 Agent 已经出现在 `background_tasks` 里，前台子 Agent 运行期间主会话本来就是忙碌，所以不再挂 `SubagentStart`、不再维护标记文件；`SubagentStop` 只刷新计数（结束中的 Agent 会把自己列为运行中，按 `agent_id` 排除）。
+
+**按 Esc 中断靠 `Interrupt` 事件。** 中断时 Claude Code 不发 `Stop`；`Interrupt` 把槽位置为空闲，同时面板会读 transcript 兜底：忙碌槽位的最后一条对话行是 `[Request interrupted by user…]` 且晚于槽位更新时间，就显示为空闲。
+
+**会话死活按 `claude_pid` 判。** hook 把环境变量 `CLAUDE_PID` 写进槽位，面板每 2 秒对照进程表：pid 不在、或进程名不是 `claude.exe` 的槽位直接删除。`claude -p` / SDK 会话（`CLAUDE_CODE_ENTRYPOINT=sdk-cli`）hook 直接跳过，不上面板。
 
 **透明用的是 Win32 分层窗口。** tkinter 的 Canvas 画 RGBA 图时，透明像素显示的是 Canvas 底色而不是桌面。改走 `UpdateLayeredWindow` 才能逐像素与桌面混合，让圆角和抗锯齿边缘正确过渡。
 
 ### 已知限制
 
-- 灯每 400ms 刷新，崩溃兜底每 2 秒检查一次，孤儿标记清理每 60 秒一次
+- 灯每 400ms 刷新，崩溃兜底每 2 秒检查一次，遗留目录和超时槽位文件清理每 60 秒一次
 - 仅支持 Windows（依赖 Win32 进程 API 和分层窗口）
 - 不监控 SSH / WSL 上的远程会话
 - hook 侧永远不能引入第三方库（命令行带 `-S` 跳过了 site-packages 扫描）
-- 若 `SubagentStop` 漏触发，橙灯会多亮一会儿，靠 `SessionEnd` 或 4 小时超时兜底
+- `monitor` 没有「持续型」标记，一律算普通后台任务（它最长 1 小时到期）
+- 性能仪表盘的限制见上文「性能仪表盘 → 已知限制」
+- Windows Terminal / VS Code 标签页里手改的名字读不到；`claude --resume` 是否沿用原 session_id 未验证，换了 id 的话自定义名不会跟过去
+- 会话标题读自 transcript 尾部 64KB（尾部没有时每个会话全量扫描一次）；刚开的会话在 Claude 起好标题之前显示目录名
+- 升级前留下的槽位没有 `claude_pid`，这类槽位仍按「整机没有 claude.exe 才清空」处理，直到下一次 hook 写入
+- 后台 worker / 后台 agent 发出的「需要你确认」（`worker_permission_prompt`、`agent_needs_input`）在你处理之后，要等主会话 transcript 出现新的对话行（通常是该 agent 结束时的通知）或下一轮对话，红橙快闪才会解除
+- `Interrupt` 事件在 Claude Code 2.1.335 上已确认存在；更早的版本未验证，如果安装后 hooks 整体失效，先确认版本
 
 ### 性能
 
@@ -395,6 +461,7 @@ Claude Code hooks ──写──► ~\.claude\tasklight\sessions\<session_id>.j
 | 改设置 | 拖动时只重绘预览（每次 0.2ms），停手 400ms 后落盘一次 |
 | 进程快照 | 每 2 秒一次，446 个进程约 11ms |
 | 灯重绘 | 约 3ms，仅在灯色变化或闪烁翻转时 |
+| 性能采样线程 | 每 2 秒一次；TaskLight 自身 CPU 平均 0.63%、内存约 90 MB（见上文「开销」） |
 
 hook 那 100ms 里有 49ms 是 Python 解释器自身启动，压不下去。已做的优化：命令行 `-S` 跳过 site 扫描（省 17ms）、延迟 import `shutil`（它连带 bz2/lzma，省 20ms）。
 
